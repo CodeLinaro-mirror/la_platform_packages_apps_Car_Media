@@ -39,10 +39,10 @@ class BrowseViewHolder extends RecyclerView.ViewHolder {
      */
     BrowseViewHolder(View itemView) {
         super(itemView);
-        mTitle = itemView.findViewById(com.android.car.media.common.R.id.title);
-        mSubtitle = itemView.findViewById(com.android.car.media.common.R.id.subtitle);
-        mAlbumArt = itemView.findViewById(com.android.car.media.common.R.id.thumbnail);
-        mContainer = itemView.findViewById(com.android.car.media.common.R.id.container);
+        mTitle = itemView.findViewById(com.android.car.media.R.id.title);
+        mSubtitle = itemView.findViewById(com.android.car.media.R.id.subtitle);
+        mAlbumArt = itemView.findViewById(com.android.car.media.R.id.thumbnail);
+        mContainer = itemView.findViewById(com.android.car.media.R.id.container);
     }
 
     /**
@@ -59,6 +59,10 @@ class BrowseViewHolder extends RecyclerView.ViewHolder {
             mSubtitle.setText(data.mMediaItem != null
                     ? data.mMediaItem.getSubtitle()
                     : null);
+            mSubtitle.setVisibility(data.mMediaItem != null && data.mMediaItem.getSubtitle() != null
+                    && !data.mMediaItem.getSubtitle().toString().isEmpty()
+                    ? View.VISIBLE
+                    : View.GONE);
         }
         if (mAlbumArt != null) {
             MediaItemMetadata.updateImageView(context, data.mMediaItem, mAlbumArt, 0);
