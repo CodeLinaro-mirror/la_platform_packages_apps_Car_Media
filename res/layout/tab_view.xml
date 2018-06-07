@@ -15,16 +15,16 @@
   limitations under the License.
 -->
 <merge
-    xmlns:android="http://schemas.android.com/apk/res/android" >
+    xmlns:android="http://schemas.android.com/apk/res/android">
 
     <ImageView
         android:id="@+id/icon"
         android:layout_width="@dimen/car_primary_icon_size"
         android:layout_height="@dimen/car_primary_icon_size"
-        android:layout_marginBottom="@dimen/car_padding_0"
+        android:layout_marginBottom="@dimen/car_padding_1"
         android:scaleType="fitCenter"
         android:layout_gravity="center_horizontal"
-        android:tint="@color/car_tint_inverse"/>
+        android:tint="@color/car_body5_light"/>
 
     <TextView
         android:id="@+id/title"
@@ -32,6 +32,7 @@
         android:layout_height="wrap_content"
         android:layout_gravity="center_horizontal"
         android:maxLines="1"
+        android:maxWidth="@dimen/browse_tab_width"
         android:ellipsize="end"
         android:includeFontPadding="false"
         android:textAppearance="@style/TextAppearance.Car.Body5.Light"/>
