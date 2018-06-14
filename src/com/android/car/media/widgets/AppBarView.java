@@ -1,11 +1,17 @@
 package com.android.car.media.widgets;
 
+import android.annotation.Nullable;
 import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
 import android.support.design.widget.TabLayout;
+import android.transition.Fade;
+import android.transition.Transition;
+import android.transition.TransitionManager;
 import android.util.AttributeSet;
+import android.util.Log;
+import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -16,24 +22,24 @@ import android.widget.TextView;
 
 import com.android.car.media.R;
 import com.android.car.media.common.MediaItemMetadata;
-import com.android.car.media.common.MediaSource;
 
-import java.util.ArrayList;
 import java.util.List;
+import java.util.Objects;
 
 /**
  * Media template application bar. A detailed explanation of all possible states of this
  * application bar can be seen at {@link AppBarView.State}.
  */
 public class AppBarView extends RelativeLayout {
+    private static final String TAG = "AppBarView";
     /** Default number of tabs to show on this app bar */
     private static int DEFAULT_MAX_TABS = 4;
 
-    private List<MediaSource> mMediaSources = new ArrayList<>();
     private LinearLayout mTabsContainer;
     private ImageView mAppIcon;
     private ImageView mAppSwitchIcon;
     private ImageView mNavIcon;
+    private ViewGroup mNavIconContainer;
     private TextView mTitle;
     private ViewGroup mAppSwitchContainer;
     private Context mContext;
@@ -42,8 +48,15 @@ public class AppBarView extends RelativeLayout {
     private Drawable mArrowDropUp;
     private Drawable mArrowBack;
     private Drawable mCollapse;
-    private State mState = State.IDLE;
+    private State mState = State.BROWSING;
     private AppBarListener mListener;
+    private int mFadeDuration;
+    private float mSelectedTabAlpha;
+    private float mUnselectedTabAlpha;
+    private MediaItemMetadata mSelectedItem;
+    private String mMediaAppTitle;
+    private Drawable mDefaultIcon;
+    private boolean mContentForwardEnabled;
 
     /**
      * Application bar listener
@@ -78,7 +91,7 @@ public class AppBarView extends RelativeLayout {
          * Normal application state. If we are able to obtain media items from the media
          * source application, we display them as tabs. Otherwise we show the application name.
          */
-        IDLE,
+        BROWSING,
         /**
          * Indicates that the user has navigated into an element. In this case we show
          * the name of the element and we disable the back button.
@@ -88,7 +101,7 @@ public class AppBarView extends RelativeLayout {
          * Indicates that we have expanded a view that can be collapsed. We show the
          * title of the application and a collapse icon
          */
-        EXPANDED,
+        PLAYING,
         /**
          * Used to indicate that the user is inside the app selector. In this case we disable
          * navigation, we show the title of the application and we show the app switch icon
@@ -127,7 +140,8 @@ public class AppBarView extends RelativeLayout {
         mContext = context;
         mTabsContainer = findViewById(R.id.tabs);
         mNavIcon = findViewById(R.id.nav_icon);
-        mNavIcon.setOnClickListener(view -> onNavIconClicked());
+        mNavIconContainer = findViewById(R.id.nav_icon_container);
+        mNavIconContainer.setOnClickListener(view -> onNavIconClicked());
         mAppIcon = findViewById(R.id.app_icon);
         mAppSwitchIcon = findViewById(R.id.app_switch_icon);
         mAppSwitchContainer = findViewById(R.id.app_switch_container);
@@ -137,8 +151,16 @@ public class AppBarView extends RelativeLayout {
         mArrowDropUp = getResources().getDrawable(R.drawable.ic_arrow_drop_up, null);
         mArrowBack = getResources().getDrawable(R.drawable.ic_arrow_back, null);
         mCollapse = getResources().getDrawable(R.drawable.ic_expand_more, null);
+        mFadeDuration = getResources().getInteger(R.integer.app_selector_fade_duration);
+        TypedValue outValue = new TypedValue();
+        getResources().getValue(R.dimen.browse_tab_alpha_selected, outValue, true);
+        mSelectedTabAlpha = outValue.getFloat();
+        getResources().getValue(R.dimen.browse_tab_alpha_unselected, outValue, true);
+        mUnselectedTabAlpha = outValue.getFloat();
+        mMediaAppTitle = getResources().getString(R.string.media_app_title);
+        mDefaultIcon = getResources().getDrawable(R.drawable.ic_music);
 
-        setState(State.IDLE);
+        setState(State.BROWSING);
     }
 
     private void onNavIconClicked() {
@@ -149,7 +171,7 @@ public class AppBarView extends RelativeLayout {
             case STACKED:
                 mListener.onBack();
                 break;
-            case EXPANDED:
+            case PLAYING:
                 mListener.onCollapse();
                 break;
         }
@@ -172,8 +194,10 @@ public class AppBarView extends RelativeLayout {
 
     /**
      * Updates the list of items to show in the application bar tabs.
+     *
+     * @param items list of tabs to show, or null if no tabs should be shown.
      */
-    public void setItems(List<MediaItemMetadata> items) {
+    public void setItems(@Nullable List<MediaItemMetadata> items) {
         mTabsContainer.removeAllViews();
 
         if (items != null) {
@@ -194,6 +218,8 @@ public class AppBarView extends RelativeLayout {
                 });
                 tab.setPadding(padding, 0, padding, 0);
                 tab.requestLayout();
+                tab.setTag(item);
+
                 count++;
                 if (count >= mMaxTabs) {
                     break;
@@ -201,26 +227,33 @@ public class AppBarView extends RelativeLayout {
             }
         }
 
-        if (mState == State.IDLE) {
-            boolean hasItems = items != null && !items.isEmpty();
-            mTabsContainer.setVisibility(hasItems ? View.VISIBLE : View.GONE);
-            mTitle.setVisibility(hasItems ? View.GONE : View.VISIBLE);
-        }
+        // Refresh the views visibility
+        setState(mState);
     }
 
     /**
      * Updates the title to display when the bar is not showing tabs.
      */
     public void setTitle(CharSequence title) {
-        mTitle.setText(title);
+        mTitle.setText(title != null ? title : mMediaAppTitle);
+    }
+
+    /**
+     * Whether content forward browsing is enabled or not
+     */
+    public void setContentForwardEnabled(boolean enabled) {
+        mContentForwardEnabled = enabled;
     }
 
     /**
      * Updates the application icon to show next to the application switcher.
      */
     public void setAppIcon(Bitmap icon) {
-        mAppIcon.setImageBitmap(icon);
-        mAppIcon.setVisibility(icon != null ? View.VISIBLE : View.GONE);
+        if (icon != null) {
+            mAppIcon.setImageBitmap(icon);
+        } else {
+            mAppIcon.setImageDrawable(mDefaultIcon);
+        }
     }
 
     /**
@@ -231,37 +264,66 @@ public class AppBarView extends RelativeLayout {
     }
 
     /**
+     * Updates the currently active item
+     */
+    public void setActiveItem(MediaItemMetadata item) {
+        mSelectedItem = item;
+        // TODO(b/79264184): Updating tabs alpha is causing them to disappear randomly. We are
+        // de-activating this feature for not.
+        // updateTabs();
+    }
+
+    private void updateTabs() {
+        for (int i = 0; i < mTabsContainer.getChildCount(); i++) {
+            View child = mTabsContainer.getChildAt(i);
+            if (child instanceof MediaItemTabView) {
+                MediaItemTabView tabView = (MediaItemTabView) child;
+                boolean match = mSelectedItem != null && Objects.equals(
+                        mSelectedItem.getId(),
+                        ((MediaItemMetadata) tabView.getTag()).getId());
+                tabView.setAlpha(match ? mSelectedTabAlpha : mUnselectedTabAlpha);
+            }
+        }
+    }
+
+    /**
      * Updates the state of the bar.
      */
     public void setState(State state) {
         boolean hasItems = mTabsContainer.getChildCount() > 0;
         mState = state;
 
+        Transition transition = new Fade().setDuration(mFadeDuration);
+        TransitionManager.beginDelayedTransition(this, transition);
+        Log.d(TAG, "Updating state: " + state + " (has items: " + hasItems + ")");
         switch (state) {
-            case IDLE:
-                mNavIcon.setVisibility(View.GONE);
+            case BROWSING:
+                mNavIconContainer.setVisibility(View.GONE);
                 mTabsContainer.setVisibility(hasItems ? View.VISIBLE : View.GONE);
                 mTitle.setVisibility(hasItems ? View.GONE : View.VISIBLE);
                 mAppSwitchIcon.setImageDrawable(mArrowDropDown);
                 break;
             case STACKED:
                 mNavIcon.setImageDrawable(mArrowBack);
-                mNavIcon.setVisibility(View.VISIBLE);
+                mNavIconContainer.setVisibility(View.VISIBLE);
                 mTabsContainer.setVisibility(View.GONE);
                 mTitle.setVisibility(View.VISIBLE);
                 mAppSwitchIcon.setImageDrawable(mArrowDropDown);
                 break;
-            case EXPANDED:
+            case PLAYING:
                 mNavIcon.setImageDrawable(mCollapse);
-                mNavIcon.setVisibility(View.VISIBLE);
-                mTabsContainer.setVisibility(View.GONE);
-                mTitle.setVisibility(View.VISIBLE);
+                mNavIconContainer.setVisibility(hasItems || !mContentForwardEnabled ? View.GONE
+                        : View.VISIBLE);
+                mTabsContainer.setVisibility(hasItems && mContentForwardEnabled ? View.VISIBLE
+                        : View.GONE);
+                mTitle.setVisibility(hasItems || !mContentForwardEnabled ? View.GONE
+                        : View.VISIBLE);
                 mAppSwitchIcon.setImageDrawable(mArrowDropDown);
                 break;
             case APP_SELECTION:
-                mNavIcon.setVisibility(View.GONE);
+                mNavIconContainer.setVisibility(View.GONE);
                 mTabsContainer.setVisibility(View.GONE);
-                mTitle.setVisibility(View.VISIBLE);
+                mTitle.setVisibility(mContentForwardEnabled ? View.VISIBLE : View.GONE);
                 mAppSwitchIcon.setImageDrawable(mArrowDropUp);
                 break;
         }
