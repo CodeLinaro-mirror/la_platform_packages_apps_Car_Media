@@ -15,8 +15,12 @@
  */
 package com.android.car.media;
 
+import android.bluetooth.BluetoothAvrcpController;
+import android.content.BroadcastReceiver;
 import android.content.ComponentName;
+import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.os.Bundle;
 import android.provider.MediaStore;
 import android.util.Log;
@@ -53,6 +57,22 @@ public class MediaActivity extends CarDrawerActivity
 
     private MediaDrawerController mDrawerController;
     private MediaPlaybackFragment mMediaPlaybackFragment;
+
+
+    private BroadcastReceiver mReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            ComponentName cmName = MediaManager.getInstance(context).getCurrentComponent();
+            String BLUETOOTH_PACKAGE_NAME = "com.android.bluetooth";
+            if (BluetoothAvrcpController.ACTION_UIDS_EVENT.equals(intent.getAction()) &&
+                BLUETOOTH_PACKAGE_NAME.equals(cmName.getPackageName())) {
+                closeDrawer();
+            } else {
+                Log.d(TAG, "PackageName:" + cmName.getPackageName());
+            }
+        }
+    };
+
 
     @Override
     protected void onStart() {
@@ -93,6 +113,9 @@ public class MediaActivity extends CarDrawerActivity
 
         setMainContent(R.layout.media_activity);
         MediaManager.getInstance(this).addListener(mListener);
+
+        registerReceiver(mReceiver, new IntentFilter(
+                BluetoothAvrcpController.ACTION_UIDS_EVENT));
     }
 
     @Override
