@@ -22,11 +22,12 @@ import static com.android.car.arch.common.LiveDataFunctions.nullLiveData;
 
 import android.annotation.NonNull;
 import android.app.Application;
-import android.car.Car;
+import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.media.session.MediaController;
 import android.os.Bundle;
@@ -37,7 +38,7 @@ import android.util.TypedValue;
 import android.view.View;
 import android.view.ViewGroup;
 
-import androidx.car.drawer.CarDrawerAdapter;
+import androidx.annotation.Nullable;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
 import androidx.fragment.app.FragmentManager;
@@ -111,6 +112,7 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
 
     /** Current state */
     private Fragment mCurrentFragment;
+    private Intent mCurrentSourcePreferences;
     private Mode mMode = Mode.BROWSING;
     private boolean mIsAppSelectorOpen;
 
@@ -128,13 +130,7 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
     private ActiveMediaSourceManager.Observer mActiveSourceObserver = () -> {
         // If the active media source changes and it is the one currently being browsed, then
         // we should capture the controller.
-        MediaController controller = mActiveMediaSourceManager.getMediaController();
-        if (mMediaController.getValue() == null
-                && mMediaSource != null
-                && controller != null
-                && Objects.equals(controller.getPackageName(), mMediaSource.getPackageName())) {
-            mMediaController.setValue(controller);
-        }
+        updateController(mActiveMediaSourceManager.getMediaController());
     };
     private MediaSource.ItemsSubscription mItemsSubscription =
             new MediaSource.ItemsSubscription() {
@@ -176,6 +172,22 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
                 closeAppSelector();
             } else {
                 openAppSelector();
+            }
+        }
+
+        @Override
+        public void onSettingsSelection() {
+            if (Log.isLoggable(TAG, Log.DEBUG)) {
+                Log.d(TAG, "onSettingsSelection");
+            }
+            try {
+                if (mCurrentSourcePreferences != null) {
+                    startActivity(mCurrentSourcePreferences);
+                }
+            } catch (ActivityNotFoundException e) {
+                if (Log.isLoggable(TAG, Log.ERROR)) {
+                    Log.e(TAG, "onSettingsSelection " + e);
+                }
             }
         }
     };
@@ -334,9 +346,7 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
             return;
         }
         mMediaSource.subscribeChildren(null, mItemsSubscription);
-        if (mMediaController.getValue() == null) {
-            mMediaController.setValue(mMediaSource.getMediaController());
-        }
+        updateController(mMediaSource.getMediaController());
     }
 
     private void handleIntent() {
@@ -345,33 +355,24 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
 
         getDrawerController().closeDrawer();
 
-        if (Car.CAR_INTENT_ACTION_MEDIA_TEMPLATE.equals(action)) {
-            // The user either wants to browse a particular media source or switch to the
-            // playback UI.
-            String packageName = intent.getStringExtra(KEY_MEDIA_PACKAGE);
-            if (packageName != null) {
-                // We were told to navigate to a particular package: we open browse for it.
-                closeAppSelector();
-                changeMediaSource(new MediaSource(this, packageName), null);
-                switchToMode(Mode.BROWSING);
-                return;
-            }
-
-            // If we didn't receive a package name and we are playing something: show the playback
-            // UI for the playing media source.
-            MediaController controller = mActiveMediaSourceManager.getMediaController();
-            if (controller != null) {
-                closeAppSelector();
-                changeMediaSource(new MediaSource(this, controller.getPackageName()), controller);
-                switchToMode(Mode.PLAYBACK);
-                return;
-            }
+        // The user either wants to browse a particular media source or switch to the
+        // playback UI.
+        String packageName = intent.getStringExtra(KEY_MEDIA_PACKAGE);
+        if (packageName != null) {
+            // We were told to navigate to a particular package: we open browse for it.
+            closeAppSelector();
+            changeMediaSource(new MediaSource(this, packageName));
+            switchToMode(Mode.BROWSING);
+            return;
         }
 
-        // In any other case, if we were already browsing something: just close drawers/overlays
-        // and display what we have.
-        if (mMediaSource != null) {
+        // If we didn't re  ceive a package name and we are playing something: show the playback
+        // UI for the playing media source.
+        MediaController controller = mActiveMediaSourceManager.getMediaController();
+        if (controller != null) {
             closeAppSelector();
+            changeMediaSource(new MediaSource(this, controller.getPackageName()));
+            switchToMode(Mode.PLAYBACK);
             return;
         }
 
@@ -379,7 +380,7 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
         MediaSource lastMediaSource = getLastMediaSource();
         if (lastMediaSource != null) {
             closeAppSelector();
-            changeMediaSource(lastMediaSource, null);
+            changeMediaSource(lastMediaSource);
             switchToMode(Mode.BROWSING);
         } else {
             // If we don't have anything from before: open the app selector.
@@ -388,15 +389,27 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
     }
 
     /**
+     * Updates the controller we should use for the currently selected media source.
+     *
+     * @param controller new controller to use.
+     */
+    private void updateController(MediaController controller) {
+        if (mMediaSource != null && controller != null
+                && Objects.equals(controller.getPackageName(), mMediaSource.getPackageName())
+                && mMediaController.getValue() != controller) {
+            mMediaController.setValue(controller);
+            controller.getTransportControls().prepare();
+        } else {
+            mMediaController.setValue(null);
+        }
+    }
+
+    /**
      * Sets the media source being browsed.
      *
      * @param mediaSource the media source we are going to try to browse
-     * @param controller  a controller we can use to control the playback state of the given source.
-     *                    If not provided, we will try to obtain it from the session manager.
-     *                    Otherwise, we will obtain a controller once the media browser is
-     *                    connected.
      */
-    private void changeMediaSource(MediaSource mediaSource, MediaController controller) {
+    private void changeMediaSource(MediaSource mediaSource) {
         if (Objects.equals(mediaSource, mMediaSource)) {
             // No change, nothing to do.
             return;
@@ -407,35 +420,47 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
             updateTabs(new ArrayList<>());
         }
         mMediaSource = mediaSource;
-        mMediaController.setValue(controller != null ? controller
-                : mActiveMediaSourceManager.getControllerForPackage(mediaSource.getPackageName()));
         setLastMediaSource(mMediaSource);
         if (mMediaSource != null) {
             if (Log.isLoggable(TAG, Log.INFO)) {
                 Log.i(TAG, "Browsing: " + mediaSource.getName());
             }
+            String packageName = mediaSource.getPackageName();
             // Prepare the media source for playback
-            MediaController mediaController = mMediaController.getValue();
-            if (mediaController != null) {
-                mediaController.getTransportControls().prepare();
-            }
+            updateController(mActiveMediaSourceManager.getControllerForPackage(packageName));
             // Make the drawer display browse information of the selected source
             ComponentName component = mMediaSource.getBrowseServiceComponentName();
             MediaManager.getInstance(this).setMediaClientComponent(component);
             // If content forward browsing is disabled, then no need to subscribe to this media
             // source, we will use the drawer instead.
             if (mContentForwardBrowseEnabled) {
-                Log.i(TAG, "Content forward is enabled: subscribing to " +
-                        mMediaSource.getPackageName());
+                Log.i(TAG, "Content forward is enabled: subscribing to " + packageName);
                 updateBrowseFragment(BrowseState.LOADING, null);
                 mMediaSource.subscribe(mMediaSourceObserver);
             }
             mAppBarView.setAppIcon(mMediaSource.getRoundPackageIcon());
             mAppBarView.setTitle(mMediaSource.getName());
+            updateSourcePreferences(packageName);
         } else {
             mAppBarView.setAppIcon(null);
             mAppBarView.setTitle(null);
+            updateController(null);
+            updateSourcePreferences(null);
         }
+    }
+
+    private void updateSourcePreferences(@Nullable String packageName) {
+        mCurrentSourcePreferences = null;
+        if (packageName != null) {
+            Intent prefsIntent = new Intent(Intent.ACTION_APPLICATION_PREFERENCES);
+            prefsIntent.setPackage(packageName);
+            ResolveInfo info = getPackageManager().resolveActivity(prefsIntent, 0);
+            if (info != null) {
+                mCurrentSourcePreferences = new Intent(prefsIntent.getAction())
+                        .setClassName(info.activityInfo.packageName, info.activityInfo.name);
+            }
+        }
+        mAppBarView.showSettings(mCurrentSourcePreferences != null);
     }
 
     private boolean isCurrentMediaSourcePlaying() {
@@ -580,7 +605,7 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
             Log.w(TAG, "Trying to play an item from a different source "
                     + "(expected: " + controllerPackage + ", received"
                     + sourcePackage + ")");
-            changeMediaSource(mediaSource, mediaSource.getMediaController());
+            changeMediaSource(mediaSource);
         }
         mPlaybackController.playItem(item.getId());
         setIntent(null);
@@ -617,7 +642,7 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
     public void onMediaSourceSelected(MediaSource mediaSource) {
         closeAppSelector();
         if (mediaSource.getMediaBrowser() != null && !mediaSource.isCustom()) {
-            changeMediaSource(mediaSource, null);
+            changeMediaSource(mediaSource);
             switchToMode(Mode.BROWSING);
         } else {
             String packageName = mediaSource.getPackageName();
