@@ -22,9 +22,6 @@ import android.widget.TextView;
 import com.android.car.media.R;
 import com.android.car.media.common.MediaItemMetadata;
 
-import com.google.android.material.tabs.TabLayout;
-
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -217,7 +214,7 @@ public class AppBarView extends RelativeLayout {
     public void setItems(@Nullable List<MediaItemMetadata> items) {
         mTabsContainer.removeAllViews();
 
-        if (items != null) {
+        if (items != null && !items.isEmpty()) {
             int count = 0;
             int padding = mContext.getResources().getDimensionPixelSize(R.dimen.car_padding_4);
             int tabWidth = mContext.getResources().getDimensionPixelSize(R.dimen.browse_tab_width) +
