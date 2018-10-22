@@ -5,13 +5,16 @@ import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
+import android.text.Editable;
 import android.text.TextUtils;
+import android.text.TextWatcher;
 import android.transition.Fade;
 import android.transition.Transition;
 import android.transition.TransitionManager;
 import android.util.AttributeSet;
 import android.util.Log;
 import android.util.TypedValue;
+import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -165,15 +168,36 @@ public class AppBarView extends RelativeLayout {
         mSettingsButton.setOnClickListener(view -> onSettingsClicked());
         mSearchText = findViewById(R.id.search);
         mSearchText.setOnFocusChangeListener(
-                (view, b) -> ((InputMethodManager)
-                        context.getSystemService(Context.INPUT_METHOD_SERVICE))
-                        .hideSoftInputFromWindow(view.getWindowToken(), 0));
+                (view, hasFocus) -> {
+                    if (hasFocus) {
+                        mSearchText.setCursorVisible(true);
+                    } else {
+                        ((InputMethodManager)
+                                context.getSystemService(Context.INPUT_METHOD_SERVICE))
+                                .hideSoftInputFromWindow(view.getWindowToken(), 0);
+                    }
+                });
+        mSearchText.addTextChangedListener(new TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence charSequence, int i, int i1, int i2) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence charSequence, int i, int i1, int i2) {
+            }
+
+            @Override
+            public void afterTextChanged(Editable editable) {
+                onSearch(editable.toString());
+            }
+        });
         mSearchText.setOnEditorActionListener((v, actionId, event) -> {
             if (actionId == EditorInfo.IME_ACTION_DONE) {
-                onSearch(v.getText().toString());
+                mSearchText.setCursorVisible(false);
             }
             return false;
         });
+
         mTitle = findViewById(R.id.title);
         mArrowDropDown = getResources().getDrawable(R.drawable.ic_arrow_drop_down, null);
         mArrowDropUp = getResources().getDrawable(R.drawable.ic_arrow_drop_up, null);
@@ -315,9 +339,7 @@ public class AppBarView extends RelativeLayout {
      */
     public void setActiveItem(MediaItemMetadata item) {
         mSelectedItem = item;
-        // TODO(b/79264184): Updating tabs alpha is causing them to disappear randomly. We are
-        // de-activating this feature for not.
-        // updateTabs();
+        updateTabs();
     }
 
     private void updateTabs() {
@@ -349,6 +371,7 @@ public class AppBarView extends RelativeLayout {
                 mTabsContainer.setVisibility(hasItems ? View.VISIBLE : View.GONE);
                 mTitle.setVisibility(hasItems ? View.GONE : View.VISIBLE);
                 mAppSwitchIcon.setImageDrawable(mArrowDropDown);
+                mSearchText.setVisibility(View.VISIBLE);
                 break;
             case STACKED:
                 mNavIcon.setImageDrawable(mArrowBack);
@@ -356,22 +379,26 @@ public class AppBarView extends RelativeLayout {
                 mTabsContainer.setVisibility(View.GONE);
                 mTitle.setVisibility(View.VISIBLE);
                 mAppSwitchIcon.setImageDrawable(mArrowDropDown);
+                mSearchText.setVisibility(View.GONE);
                 break;
             case PLAYING:
                 mNavIcon.setImageDrawable(mCollapse);
                 mNavIconContainer.setVisibility(hasItems || !mContentForwardEnabled ? View.GONE
                         : View.VISIBLE);
+                setActiveItem(null);
                 mTabsContainer.setVisibility(hasItems && mContentForwardEnabled ? View.VISIBLE
                         : View.GONE);
                 mTitle.setVisibility(hasItems || !mContentForwardEnabled ? View.GONE
                         : View.VISIBLE);
                 mAppSwitchIcon.setImageDrawable(mArrowDropDown);
+                mSearchText.setVisibility(View.VISIBLE);
                 break;
             case APP_SELECTION:
                 mNavIconContainer.setVisibility(View.GONE);
                 mTabsContainer.setVisibility(View.GONE);
                 mTitle.setVisibility(mContentForwardEnabled ? View.VISIBLE : View.GONE);
                 mAppSwitchIcon.setImageDrawable(mArrowDropUp);
+                mSearchText.setVisibility(View.GONE);
                 break;
         }
     }
