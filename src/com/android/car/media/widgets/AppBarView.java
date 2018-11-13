@@ -5,6 +5,7 @@ import android.content.Context;
 import android.content.res.TypedArray;
 import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
+import android.text.TextUtils;
 import android.transition.Fade;
 import android.transition.Transition;
 import android.transition.TransitionManager;
@@ -14,6 +15,9 @@ import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.RelativeLayout;
@@ -22,9 +26,6 @@ import android.widget.TextView;
 import com.android.car.media.R;
 import com.android.car.media.common.MediaItemMetadata;
 
-import com.google.android.material.tabs.TabLayout;
-
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 
@@ -44,6 +45,8 @@ public class AppBarView extends RelativeLayout {
     private ViewGroup mNavIconContainer;
     private TextView mTitle;
     private ViewGroup mAppSwitchContainer;
+    private View mSettingsButton;
+    private EditText mSearchText;
     private Context mContext;
     private int mMaxTabs;
     private Drawable mArrowDropDown;
@@ -83,6 +86,16 @@ public class AppBarView extends RelativeLayout {
          * Invoked when the user clicks on the app selection switch
          */
         void onAppSelection();
+
+        /**
+         * Invoked when the user clicks on the settings button.
+         */
+        void onSettingsSelection();
+
+        /**
+         * Invoked when the user submits a search query.
+         */
+        void onSearch(String query);
     }
 
     /**
@@ -148,6 +161,19 @@ public class AppBarView extends RelativeLayout {
         mAppSwitchIcon = findViewById(R.id.app_switch_icon);
         mAppSwitchContainer = findViewById(R.id.app_switch_container);
         mAppSwitchContainer.setOnClickListener(view -> onAppSwitchClicked());
+        mSettingsButton = findViewById(R.id.settings);
+        mSettingsButton.setOnClickListener(view -> onSettingsClicked());
+        mSearchText = findViewById(R.id.search);
+        mSearchText.setOnFocusChangeListener(
+                (view, b) -> ((InputMethodManager)
+                        context.getSystemService(Context.INPUT_METHOD_SERVICE))
+                        .hideSoftInputFromWindow(view.getWindowToken(), 0));
+        mSearchText.setOnEditorActionListener((v, actionId, event) -> {
+            if (actionId == EditorInfo.IME_ACTION_DONE) {
+                onSearch(v.getText().toString());
+            }
+            return false;
+        });
         mTitle = findViewById(R.id.title);
         mArrowDropDown = getResources().getDrawable(R.drawable.ic_arrow_drop_down, null);
         mArrowDropUp = getResources().getDrawable(R.drawable.ic_arrow_drop_up, null);
@@ -186,6 +212,20 @@ public class AppBarView extends RelativeLayout {
         mListener.onAppSelection();
     }
 
+    private void onSettingsClicked() {
+        if (mListener == null) {
+            return;
+        }
+        mListener.onSettingsSelection();
+    }
+
+    private void onSearch(String query) {
+        if (mListener == null || TextUtils.isEmpty(query)) {
+            return;
+        }
+        mListener.onSearch(query);
+    }
+
     /**
      * Sets a listener of this application bar events. In order to avoid memory leaks, consumers
      * must reset this reference by setting the listener to null.
@@ -202,7 +242,7 @@ public class AppBarView extends RelativeLayout {
     public void setItems(@Nullable List<MediaItemMetadata> items) {
         mTabsContainer.removeAllViews();
 
-        if (items != null) {
+        if (items != null && !items.isEmpty()) {
             int count = 0;
             int padding = mContext.getResources().getDimensionPixelSize(R.dimen.car_padding_4);
             int tabWidth = mContext.getResources().getDimensionPixelSize(R.dimen.browse_tab_width) +
@@ -238,6 +278,11 @@ public class AppBarView extends RelativeLayout {
      */
     public void setTitle(CharSequence title) {
         mTitle.setText(title != null ? title : mMediaAppTitle);
+    }
+
+    /** Controls whether the settings button is visible. */
+    public void showSettings(boolean show) {
+        mSettingsButton.setVisibility(show ? VISIBLE : GONE);
     }
 
     /**

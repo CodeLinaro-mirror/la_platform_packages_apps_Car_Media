@@ -15,8 +15,7 @@
  */
 package com.android.car.media.drawer;
 
-import android.media.browse.MediaBrowser;
-import android.media.session.MediaSession;
+import com.android.car.media.common.MediaItemMetadata;
 
 /**
  * Interface for an object that will be notified when an item in the play queue has been clicked.
@@ -25,16 +24,15 @@ interface MediaItemOnClickListener {
     /**
      * Called when an item in the queue has been clicked.
      *
-     * @param queueItem The {@link MediaSession.QueueItem} corresponding to the one that has been
+     * @param queueItem The {@link MediaItemMetadata} corresponding to the one that has been
      *                  clicked.
      */
-    void onQueueItemClicked(MediaSession.QueueItem queueItem);
+    void onQueueItemClicked(MediaItemMetadata queueItem);
 
     /**
      * Called when an item in a list of playable media items has been clicked.
      *
-     * @param mediaItem The {@link MediaBrowser.MediaItem} corresponding to the one that been
-     *                  clicked.
+     * @param mediaItem The {@link MediaItemMetadata} corresponding to the one that been clicked.
      */
-    void onMediaItemClicked(MediaBrowser.MediaItem mediaItem);
+    void onMediaItemClicked(MediaItemMetadata mediaItem);
 }
