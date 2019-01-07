@@ -24,18 +24,18 @@ import static java.util.Objects.requireNonNull;
 
 import android.app.ActionBar;
 import android.app.Application;
+import android.app.PendingIntent;
 import android.car.Car;
 import android.content.ActivityNotFoundException;
 import android.content.ComponentName;
-import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.ResolveInfo;
 import android.graphics.Bitmap;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.support.v4.media.session.MediaControllerCompat;
+import android.support.v4.media.session.PlaybackStateCompat;
 import android.transition.Fade;
 import android.util.Log;
 import android.util.Size;
@@ -46,18 +46,18 @@ import android.view.ViewGroup;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.car.drawer.CarDrawerController;
-import androidx.core.util.Consumer;
 import androidx.drawerlayout.widget.DrawerLayout;
 import androidx.fragment.app.Fragment;
-import androidx.fragment.app.FragmentManager;
 import androidx.lifecycle.AndroidViewModel;
 import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
-import androidx.lifecycle.Observer;
 import androidx.lifecycle.ViewModelProviders;
 
 import com.android.car.apps.common.DrawerActivity;
+import com.android.car.media.common.AppSelectionFragment;
 import com.android.car.media.common.CrossfadeImageView;
+import com.android.car.media.common.MediaAppSelectorWidget;
+import com.android.car.media.common.MediaConstants;
 import com.android.car.media.common.MediaItemMetadata;
 import com.android.car.media.common.browse.MediaBrowserViewModel;
 import com.android.car.media.common.playback.AlbumArtLiveData;
@@ -70,7 +70,6 @@ import com.android.car.media.widgets.BrowsePlaybackControlBar;
 import com.android.car.media.widgets.ViewUtils;
 
 import java.util.List;
-import java.util.Objects;
 import java.util.stream.Collectors;
 
 /**
@@ -78,11 +77,8 @@ import java.util.stream.Collectors;
  * by broadcast. Drawer menu is controlled by {@link MediaDrawerController}.
  */
 public class MediaActivity extends DrawerActivity implements BrowseFragment.Callbacks,
-        AppSelectionFragment.Callbacks, PlaybackFragment.Callbacks {
+        PlaybackFragment.Callbacks {
     private static final String TAG = "MediaActivity";
-
-    /** Shared preferences files */
-    public static final String SHARED_PREF = "com.android.car.media";
 
     /** Configuration (controlled from resources) */
     private boolean mContentForwardBrowseEnabled;
@@ -96,16 +92,19 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
     private AppBarView mAppBarView;
     private CrossfadeImageView mAlbumBackground;
     private PlaybackFragment mPlaybackFragment;
+    private BrowseFragment mSearchFragment;
     private AppSelectionFragment mAppSelectionFragment;
     private ViewGroup mBrowseControlsContainer;
     private EmptyFragment mEmptyFragment;
     private ViewGroup mBrowseContainer;
     private ViewGroup mPlaybackContainer;
+    private ViewGroup mErrorContainer;
+    private ErrorFragment mErrorFragment;
+    private ViewGroup mSearchContainer;
 
     /** Current state */
     private Intent mCurrentSourcePreferences;
     private Mode mMode = Mode.BROWSING;
-    private boolean mIsAppSelectorOpen;
 
     private Handler mHandler = new Handler(Looper.getMainLooper());
 
@@ -128,16 +127,7 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
         @Override
         public void onCollapse() {
             switchToMode(Mode.BROWSING);
-        }
-
-        @Override
-        public void onAppSelection() {
-            Log.d(TAG, "onAppSelection clicked");
-            if (mIsAppSelectorOpen) {
-                closeAppSelector();
-            } else {
-                openAppSelector();
-            }
+            onBackStackChanged();
         }
 
         @Override
@@ -157,18 +147,16 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
         }
 
         @Override
+        public void onSearchSelection() {
+            switchToMode(Mode.SEARCHING);
+        }
+
+        @Override
         public void onSearch(String query) {
             if (Log.isLoggable(TAG, Log.DEBUG)) {
                 Log.d(TAG, "onSearch: " + query);
             }
-            mAppBarView.setActiveItem(null);
-            Fragment fragment = getCurrentFragment();
-            if (fragment instanceof  BrowseFragment) {
-                BrowseFragment browseFragment = (BrowseFragment) fragment;
-                browseFragment.updateSearchQuery(query);
-            } else {
-                setCurrentFragment(BrowseFragment.newSearchInstance(query));
-            }
+            mSearchFragment.updateSearchQuery(query);
         }
     };
     private DrawerLayout.DrawerListener mDrawerListener = new DrawerLayout.DrawerListener() {
@@ -178,7 +166,6 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
 
         @Override
         public void onDrawerOpened(@androidx.annotation.NonNull View view) {
-            closeAppSelector();
         }
 
         @Override
@@ -197,13 +184,16 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
         /** The user is browsing a media source */
         BROWSING,
         /** The user is interacting with the full screen playback UI */
-        PLAYBACK
+        PLAYBACK,
+        /** The MediaService is in an error state */
+        SERVICE_ERROR,
+        /** The user is searching within a media source */
+        SEARCHING
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-
         setContentView(R.layout.media_activity);
 
         MediaSourceViewModel mediaSourceViewModel = getMediaSourceViewModel();
@@ -227,28 +217,25 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
         mAppBarView = findViewById(R.id.app_bar);
         mAppBarView.setListener(mAppBarListener);
         mAppBarView.setContentForwardEnabled(mContentForwardBrowseEnabled);
-        mediaSourceViewModel.hasMediaSources().observe(this, mAppBarView::setAppSelection);
-        mediaSourceViewModel.getSelectedMediaSource().observe(this, source -> {
-            if (source == null) {
-                mAppBarView.setAppIcon(null);
-                mAppBarView.setTitle(null);
-            } else {
-                mAppBarView.setAppIcon(source.getRoundPackageIcon());
-                mAppBarView.setTitle(source.getName());
-            }
+        mediaSourceViewModel.getPrimaryMediaSource().observe(this, source -> {
             if (mContentForwardBrowseEnabled) {
                 mAppBarView.setContentForwardEnabled(true);
                 ActionBar actionBar = requireNonNull(getActionBar());
                 actionBar.hide();
+                switchToMode(Mode.BROWSING);
             }
+            onMediaSourceChanged(source);
         });
+
+        MediaAppSelectorWidget appSelector = findViewById(R.id.app_switch_container);
+        appSelector.setFragmentActivity(this);
 
         if (mContentForwardBrowseEnabled) {
             // If content forward browsing is disabled, then no need to observe browsed items, we
             // will use the drawer instead.
             MediaBrowserViewModel mediaBrowserViewModel = getRootBrowserViewModel();
             mediaBrowserViewModel.getBrowsedMediaItems().observe(this, futureData -> {
-                if (!futureData.isLoading()) {
+                if (!futureData.isLoading() && mMode != Mode.SERVICE_ERROR) {
                     updateTabs(futureData.getData());
                 }
             });
@@ -257,6 +244,7 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
         }
 
         mPlaybackFragment = new PlaybackFragment();
+        mSearchFragment = BrowseFragment.newSearchInstance(null);
         mAppSelectionFragment = new AppSelectionFragment();
         int fadeDuration = getResources().getInteger(R.integer.app_selector_fade_duration);
         mAppSelectionFragment.setEnterTransition(new Fade().setDuration(fadeDuration));
@@ -276,9 +264,14 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
                 R.integer.new_album_art_fade_in_duration);
         mEmptyFragment = new EmptyFragment();
         mBrowseContainer = findViewById(R.id.fragment_container);
+        mErrorContainer = findViewById(R.id.error_container);
         mPlaybackContainer = findViewById(R.id.playback_container);
+        mSearchContainer = findViewById(R.id.search_container);
         getSupportFragmentManager().beginTransaction()
                 .replace(R.id.playback_container, mPlaybackFragment)
+                .commit();
+        getSupportFragmentManager().beginTransaction()
+                .replace(R.id.search_container, mSearchFragment)
                 .commit();
 
         handleIntent();
@@ -293,6 +286,41 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
                         localViewModel.setAlbumArtSize(
                                 mAlbumBackground.getWidth(), mAlbumBackground.getHeight()));
         localViewModel.getAlbumArt().observe(this, this::setBackgroundImage);
+
+        playbackViewModel.getPlaybackState().observe(this, state -> {
+            handlePlaybackState(state);
+        });
+    }
+
+    private void handlePlaybackState(PlaybackStateCompat state) {
+        if (state != null) {
+            if (Log.isLoggable(TAG, Log.INFO)) {
+                Log.i(TAG, "handlePlaybackState(); state change: " + state.getState());
+            }
+
+            if (state.getState() == PlaybackStateCompat.STATE_ERROR) {
+                String message = state.getErrorMessage().toString();
+                PendingIntent intent = null;
+                String label = null;
+
+                Bundle extras = state.getExtras();
+                if (extras != null) {
+                    intent = extras.getParcelable(MediaConstants.ERROR_RESOLUTION_ACTION_INTENT);
+                    label = extras.getString(MediaConstants.ERROR_RESOLUTION_ACTION_LABEL);
+                }
+
+                if (message != null) {
+                    mErrorFragment = ErrorFragment.newInstance(message, label, intent);
+                    setErrorFragment(mErrorFragment);
+                    switchToMode(Mode.SERVICE_ERROR);
+                } else {
+                    Log.e(TAG, "PlaybackState error requires an error message");
+                }
+            } else if (state.getState() == PlaybackStateCompat.STATE_NONE) {
+                ViewUtils.hideViewAnimated(mErrorContainer, mFadeDuration);
+                switchToMode(Mode.BROWSING);
+            }
+        }
     }
 
     @Override
@@ -313,64 +341,11 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
     }
 
     private void handleIntent() {
-        Intent intent = getIntent();
-        String action = intent != null ? intent.getAction() : null;
-
         requireNonNull(getDrawerController()).closeDrawer();
-
-        if (Car.CAR_INTENT_ACTION_MEDIA_TEMPLATE.equals(action)) {
-            // The user either wants to browse a particular media source or switch to the
-            // playback UI.
-            String packageName = intent.getStringExtra(Car.CAR_EXTRA_MEDIA_PACKAGE);
-            if (packageName != null) {
-                // We were told to navigate to a particular package: we open browse for it.
-                onMediaSourceSelected(new MediaSource(this, packageName));
-                return;
-            }
-
-            // If we didn't receive a package name and we are playing something: show the playback
-            // UI for the playing media source.
-            LiveData<MediaControllerCompat> topActiveMediaController =
-                    getMediaSourceViewModel().getTopActiveMediaController();
-            // TODO(arnaudberry) observeOnce should be removed as things could have changed when
-            // the lambda is executed...
-            observeOnce(topActiveMediaController, controller -> {
-                if (controller != null) {
-                    closeAppSelector();
-                    changeMediaSource(
-                            new MediaSource(MediaActivity.this,
-                                    controller.getPackageName()));
-                    switchToMode(Mode.PLAYBACK);
-                }
-            });
-        }
-
-        // If we don't have a current media source, we try with the last one we remember...
-        // after checking that the stored package name corresponds to a currently installed source.
-        String lastPackageName = getInnerViewModel().getLastMediaSourcePackageName();
-        List<MediaSource> mediaSources = getMediaSourceViewModel().getMediaSourcesList();
-        MediaSource mediaSource = validateSourcePackage(lastPackageName, mediaSources);
-        if (mediaSource != null) {
-            closeAppSelector();
-            changeMediaSource(mediaSource);
-            switchToMode(Mode.BROWSING);
-        } else {
-            // If we don't have anything from before: open the app selector.
+        MediaSource mediaSource = getMediaSourceViewModel().getPrimaryMediaSource().getValue();
+        if (mediaSource == null) {
             openAppSelector();
         }
-    }
-
-    @Nullable
-    private MediaSource validateSourcePackage(String packageName, List<MediaSource> sources) {
-        if (packageName == null) {
-            return null;
-        }
-        for (MediaSource mediaSource : sources) {
-            if (mediaSource.getPackageName().equals(packageName)) {
-                return mediaSource;
-            }
-        }
-        return null;
     }
 
     private boolean useContentForwardBrowse() {
@@ -380,16 +355,12 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
     /**
      * Sets the media source being browsed.
      *
-     * @param mediaSource the media source we are going to try to browse
+     * @param mediaSource the new media source we are going to try to browse
      */
-    private void changeMediaSource(@Nullable MediaSource mediaSource) {
+    private void onMediaSourceChanged(@Nullable MediaSource mediaSource) {
         MediaSourceViewModel mediaSourceViewModel = getMediaSourceViewModel();
-        if (Objects.equals(mediaSource, mediaSourceViewModel.getSelectedMediaSource().getValue())) {
-            // No change, nothing to do.
-            return;
-        }
-
         MediaControllerCompat controller = mediaSourceViewModel.getMediaController().getValue();
+
         if (controller != null) {
             MediaControllerCompat.TransportControls controls = controller.getTransportControls();
             if (controls != null) {
@@ -397,8 +368,6 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
             }
         }
 
-        mediaSourceViewModel.setSelectedMediaSource(mediaSource);
-        getInnerViewModel().setLastMediaSource(mediaSource);
         if (mediaSource != null) {
             if (Log.isLoggable(TAG, Log.INFO)) {
                 Log.i(TAG, "Browsing: " + mediaSource.getName());
@@ -408,6 +377,9 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
             String packageName = mediaSource.getPackageName();
             MediaManager.getInstance(this).setMediaClientComponent(component);
             updateSourcePreferences(packageName);
+
+            // Always go through the trampoline activity to keep all the dispatching logic there.
+            startActivity(new Intent(Car.CAR_INTENT_ACTION_MEDIA_TEMPLATE));
         } else {
             updateSourcePreferences(null);
         }
@@ -456,6 +428,12 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
         mAppBarView.setActiveItem(topItem);
     }
 
+    private void setErrorFragment(Fragment fragment) {
+        getSupportFragmentManager().beginTransaction()
+                .replace(R.id.error_container, fragment)
+                .commitAllowingStateLoss();
+    }
+
     private void setCurrentFragment(Fragment fragment) {
         getSupportFragmentManager().beginTransaction()
                 .replace(R.id.fragment_container, fragment)
@@ -472,16 +450,39 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
         // done in the drawer)
         mMode = useContentForwardBrowse() ? mode : Mode.PLAYBACK;
         updateMetadata();
+
+        if (Log.isLoggable(TAG, Log.INFO)) {
+            Log.i(TAG, "switchToMode(); mode: " + mode);
+        }
+
         switch (mMode) {
             case PLAYBACK:
+                ViewUtils.hideViewAnimated(mErrorContainer, mFadeDuration);
                 ViewUtils.showViewAnimated(mPlaybackContainer, mFadeDuration);
                 ViewUtils.hideViewAnimated(mBrowseContainer, mFadeDuration);
+                ViewUtils.hideViewAnimated(mSearchContainer, mFadeDuration);
                 mAppBarView.setState(AppBarView.State.PLAYING);
                 break;
             case BROWSING:
+                ViewUtils.hideViewAnimated(mErrorContainer, mFadeDuration);
                 ViewUtils.hideViewAnimated(mPlaybackContainer, mFadeDuration);
                 ViewUtils.showViewAnimated(mBrowseContainer, mFadeDuration);
+                ViewUtils.hideViewAnimated(mSearchContainer, mFadeDuration);
                 mAppBarView.setState(AppBarView.State.BROWSING);
+                break;
+            case SERVICE_ERROR:
+                ViewUtils.showViewAnimated(mErrorContainer, mFadeDuration);
+                ViewUtils.hideViewAnimated(mPlaybackContainer, mFadeDuration);
+                ViewUtils.hideViewAnimated(mBrowseContainer, mFadeDuration);
+                ViewUtils.hideViewAnimated(mSearchContainer, mFadeDuration);
+                mAppBarView.setState(AppBarView.State.EMPTY);
+                break;
+            case SEARCHING:
+                ViewUtils.hideViewAnimated(mErrorContainer, mFadeDuration);
+                ViewUtils.hideViewAnimated(mPlaybackContainer, mFadeDuration);
+                ViewUtils.hideViewAnimated(mBrowseContainer, mFadeDuration);
+                ViewUtils.showViewAnimated(mSearchContainer, mFadeDuration);
+                mAppBarView.setState(AppBarView.State.SEARCHING);
                 break;
         }
     }
@@ -506,7 +507,11 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
 
     @Override
     public void onBackStackChanged() {
-        // TODO: Update ActionBar
+        Fragment currentFragment = getCurrentFragment();
+        if (currentFragment instanceof BrowseFragment) {
+            BrowseFragment fragment = (BrowseFragment) currentFragment;
+            mAppBarView.setNavIconVisible(fragment.isBackEnabled());
+        }
     }
 
     @Override
@@ -517,51 +522,7 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
     }
 
     private void openAppSelector() {
-        mIsAppSelectorOpen = true;
-        FragmentManager manager = getSupportFragmentManager();
-        mAppBarView.setState(AppBarView.State.APP_SELECTION);
-        manager.beginTransaction()
-                .replace(R.id.app_selection_container, mAppSelectionFragment)
-                .commit();
-    }
-
-    private void closeAppSelector() {
-        mIsAppSelectorOpen = false;
-        FragmentManager manager = getSupportFragmentManager();
-        mAppBarView.setState(mMode == Mode.PLAYBACK ? AppBarView.State.PLAYING
-                : AppBarView.State.BROWSING);
-        manager.beginTransaction()
-                .remove(mAppSelectionFragment)
-                .commit();
-    }
-
-    private <T> void observeOnce(@NonNull LiveData<T> data, Consumer<T> consumer) {
-        data.observe(this, new Observer<T>() {
-
-            private boolean hasObserved = false;
-
-            @Override
-            public void onChanged(T value) {
-                if (!hasObserved) {
-                    consumer.accept(value);
-                }
-                hasObserved = true;
-                mHandler.post(() -> data.removeObserver(this));
-            }
-        });
-    }
-
-    @Override
-    public void onMediaSourceSelected(@NonNull MediaSource mediaSource) {
-        closeAppSelector();
-        if (mediaSource.isBrowsable() && !mediaSource.isCustom()) {
-            changeMediaSource(mediaSource);
-            switchToMode(Mode.BROWSING);
-        } else {
-            String packageName = mediaSource.getPackageName();
-            Intent intent = getPackageManager().getLaunchIntentForPackage(packageName);
-            startActivity(intent);
-        }
+        mAppBarView.openAppSelector();
     }
 
     public MediaSourceViewModel getMediaSourceViewModel() {
@@ -591,22 +552,16 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
 
     public static class ViewModel extends AndroidViewModel {
 
-        /** Shared preference containing the last controlled source */
-        private static final String LAST_MEDIA_SOURCE_SHARED_PREF_KEY = "last_media_source";
-
-        private SharedPreferences mSharedPreferences;
-
         private LiveData<Bitmap> mAlbumArt;
         private MutableLiveData<Size> mAlbumArtSize = new MutableLiveData<>();
         private PlaybackViewModel mPlaybackViewModel;
 
         public ViewModel(@NonNull Application application) {
             super(application);
-            mSharedPreferences = application.getSharedPreferences(SHARED_PREF,
-                    Context.MODE_PRIVATE);
         }
 
         void init(@NonNull PlaybackViewModel playbackViewModel) {
+
             if (mPlaybackViewModel == playbackViewModel) {
                 return;
             }
@@ -629,16 +584,6 @@ public class MediaActivity extends DrawerActivity implements BrowseFragment.Call
 
         LiveData<Bitmap> getAlbumArt() {
             return mAlbumArt;
-        }
-
-        void setLastMediaSource(MediaSource mediaSource) {
-            mSharedPreferences.edit()
-                    .putString(LAST_MEDIA_SOURCE_SHARED_PREF_KEY, mediaSource.getPackageName())
-                    .apply();
-        }
-
-        String getLastMediaSourcePackageName() {
-            return mSharedPreferences.getString(LAST_MEDIA_SOURCE_SHARED_PREF_KEY, null);
         }
     }
 }
