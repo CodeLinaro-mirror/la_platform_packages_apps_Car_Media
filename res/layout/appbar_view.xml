@@ -19,18 +19,20 @@
 
     <FrameLayout
         android:id="@+id/nav_icon_container"
-        android:layout_width="wrap_content"
+        android:layout_width="@dimen/appbar_view_nav_button_width"
         android:layout_height="wrap_content"
-        android:layout_alignParentLeft="true"
-        android:layout_centerInParent="true"
-        android:layout_marginLeft="34dp"
+        android:gravity="center"
+        android:layout_alignParentStart="true"
         android:layout_toLeftOf="@+id/app_switch_indicator"
-        android:padding="@dimen/appbar_view_icon_padding"
+        android:layout_centerVertical="true"
+        android:padding="@dimen/app_switch_widget_icon_padding"
         android:background="@drawable/app_item_background">
         <ImageView
             android:id="@+id/nav_icon"
             android:layout_width="@dimen/appbar_view_icon_size"
             android:layout_height="@dimen/appbar_view_icon_size"
+            android:layout_gravity="center"
+            android:scaleType="fitXY"
             android:tint="@color/appbar_view_icon_tint"/>
     </FrameLayout>
 
@@ -40,18 +42,31 @@
         android:layout_height="match_parent"
         android:orientation="horizontal"
         android:gravity="center"
+        android:layout_marginLeft="@dimen/appbar_view_nav_button_width"
         android:layout_alignParentLeft="true"
         android:layout_centerInParent="true"/>
 
     <EditText
-        android:id="@+id/search"
+        android:id="@+id/search_bar"
         android:layout_height="match_parent"
-        android:layout_width="250dp"
+        android:layout_width="match_parent"
+        android:layout_marginStart="@dimen/appbar_view_nav_button_width"
+        android:layout_alignParentLeft="true"
+        android:layout_toLeftOf="@+id/search"
         android:hint="@string/search_hint"
         android:inputType="text"
         android:maxLines="1"
         android:imeOptions="actionDone"
-        android:cursorVisible="false"
+        android:visibility="gone"
+        android:cursorVisible="false" />
+
+    <ImageView
+        android:id="@+id/search"
+        android:layout_width="@dimen/appbar_view_icon_size"
+        android:layout_height="@dimen/appbar_view_icon_size"
+        android:tint="@color/appbar_view_icon_tint"
+        android:layout_centerInParent="true"
+        android:src="@drawable/ic_search"
         android:layout_toLeftOf="@+id/settings" />
 
     <ImageView
@@ -63,29 +78,16 @@
         android:layout_centerInParent="true"
         android:src="@drawable/ic_settings" />
 
-    <LinearLayout
+    <com.android.car.media.common.MediaAppSelectorWidget
         android:id="@+id/app_switch_container"
-        android:layout_width="@dimen/appbar_view_app_switch_width"
+        android:layout_width="@dimen/app_switch_widget_width"
         android:layout_height="wrap_content"
         android:layout_alignParentRight="true"
         android:layout_centerInParent="true"
-        android:padding="@dimen/appbar_view_icon_padding"
+        android:padding="@dimen/app_switch_widget_icon_padding"
         android:orientation="horizontal"
         android:background="@drawable/app_item_background"
-        android:gravity="center">
-
-        <ImageView
-            android:id="@+id/app_icon"
-            android:layout_width="@dimen/appbar_view_icon_size"
-            android:layout_height="@dimen/appbar_view_icon_size"/>
-
-        <ImageView
-            android:id="@+id/app_switch_icon"
-            android:layout_width="@dimen/appbar_view_icon_size"
-            android:layout_height="@dimen/appbar_view_icon_size"
-            android:tint="@color/appbar_view_icon_tint"/>
-
-    </LinearLayout>
+        android:gravity="center" />
 
     <TextView
         android:id="@+id/title"
