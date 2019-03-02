@@ -34,16 +34,15 @@ import android.widget.TextView;
 
 import androidx.car.widget.PagedListView;
 import androidx.fragment.app.Fragment;
-import androidx.lifecycle.ViewModelProvider;
 import androidx.lifecycle.ViewModelProviders;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.android.car.media.browse.BrowseAdapter;
-import com.android.car.media.browse.ContentForwardStrategy;
 import com.android.car.media.common.GridSpacingItemDecoration;
 import com.android.car.media.common.MediaItemMetadata;
 import com.android.car.media.common.browse.MediaBrowserViewModel;
+import com.android.car.media.common.source.MediaSourceViewModel;
 import com.android.car.media.widgets.ViewUtils;
 
 import java.util.ArrayList;
@@ -80,12 +79,7 @@ public class BrowseFragment extends Fragment {
         }
 
         @Override
-        protected void onBrowseableItemClicked(MediaItemMetadata item) {
-            navigateInto(item);
-        }
-
-        @Override
-        protected void onMoreButtonClicked(MediaItemMetadata item) {
+        protected void onBrowsableItemClicked(MediaItemMetadata item) {
             navigateInto(item);
         }
     };
@@ -180,8 +174,14 @@ public class BrowseFragment extends Fragment {
             }
         }
 
-        ViewModelProvider viewModelProvider = ViewModelProviders.of(requireActivity());
-        mMediaBrowserViewModel = MediaBrowserViewModel.Factory.getInstance(viewModelProvider);
+        // Get the MediaBrowserViewModel tied to the lifecycle of this fragment, but using the
+        // MediaSourceViewModel of the activity. This means the media source is consistent across
+        // all fragments, but the fragment contents themselves will vary
+        // (e.g. between different browse tabs, search)
+        mMediaBrowserViewModel = MediaBrowserViewModel.Factory.getInstanceWithMediaBrowser(
+                ViewModelProviders.of(this),
+                MediaSourceViewModel.get(
+                        requireActivity().getApplication()).getConnectedMediaBrowser());
     }
 
     @Override
@@ -209,8 +209,7 @@ public class BrowseFragment extends Fragment {
                 getResources().getDimensionPixelSize(R.dimen.car_keyline_1)
         ));
 
-        mBrowseAdapter = new BrowseAdapter(recyclerView.getContext(),
-                ContentForwardStrategy.DEFAULT_STRATEGY);
+        mBrowseAdapter = new BrowseAdapter(recyclerView.getContext());
         mBrowseList.setAdapter(mBrowseAdapter);
         mBrowseList.setDividerVisibilityManager(mBrowseAdapter);
         mBrowseAdapter.registerObserver(mBrowseAdapterObserver);
@@ -219,6 +218,12 @@ public class BrowseFragment extends Fragment {
             mMediaBrowserViewModel.search(mSearchQuery);
             mMediaBrowserViewModel.setCurrentBrowseId(getCurrentMediaItemId());
         }
+        mMediaBrowserViewModel.contentStyleEnabled().observe(this, enabled ->
+                mBrowseAdapter.setContentStyleEnabled(enabled));
+        mMediaBrowserViewModel.rootBrowsableHint().observe(this, hint ->
+                mBrowseAdapter.setRootBrowsableViewType(hint));
+        mMediaBrowserViewModel.rootPlayableHint().observe(this, hint ->
+                mBrowseAdapter.setRootPlayableViewType(hint));
         mMediaBrowserViewModel.getBrowsedMediaItems().observe(getViewLifecycleOwner(), futureData ->
         {
             boolean isLoading = futureData.isLoading();
@@ -290,7 +295,7 @@ public class BrowseFragment extends Fragment {
      * @return the current item being displayed
      */
     @Nullable
-    private MediaItemMetadata getCurrentMediaItem() {
+    MediaItemMetadata getCurrentMediaItem() {
         if (mBrowseStack.isEmpty()) {
             return mTopMediaItem;
         } else {

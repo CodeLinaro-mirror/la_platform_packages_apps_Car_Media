@@ -3,7 +3,6 @@ package com.android.car.media.widgets;
 import android.annotation.Nullable;
 import android.content.Context;
 import android.content.res.TypedArray;
-import android.graphics.Bitmap;
 import android.graphics.drawable.Drawable;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -14,7 +13,6 @@ import android.transition.TransitionManager;
 import android.util.AttributeSet;
 import android.util.Log;
 import android.util.TypedValue;
-import android.view.KeyEvent;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -27,6 +25,7 @@ import android.widget.RelativeLayout;
 import android.widget.TextView;
 
 import com.android.car.media.R;
+import com.android.car.media.common.MediaAppSelectorWidget;
 import com.android.car.media.common.MediaItemMetadata;
 
 import java.util.List;
@@ -42,18 +41,15 @@ public class AppBarView extends RelativeLayout {
     private static int DEFAULT_MAX_TABS = 4;
 
     private LinearLayout mTabsContainer;
-    private ImageView mAppIcon;
-    private ImageView mAppSwitchIcon;
     private ImageView mNavIcon;
     private ViewGroup mNavIconContainer;
     private TextView mTitle;
-    private ViewGroup mAppSwitchContainer;
     private View mSettingsButton;
+    private View mSearchButton;
     private EditText mSearchText;
+    private MediaAppSelectorWidget mAppSelector;
     private Context mContext;
     private int mMaxTabs;
-    private Drawable mArrowDropDown;
-    private Drawable mArrowDropUp;
     private Drawable mArrowBack;
     private Drawable mCollapse;
     private State mState = State.BROWSING;
@@ -63,9 +59,8 @@ public class AppBarView extends RelativeLayout {
     private float mUnselectedTabAlpha;
     private MediaItemMetadata mSelectedItem;
     private String mMediaAppTitle;
-    private Drawable mDefaultIcon;
-    private boolean mContentForwardEnabled;
     private boolean mSearchSupported;
+    private boolean mShowTabs = true;
 
     /**
      * Application bar listener
@@ -87,11 +82,6 @@ public class AppBarView extends RelativeLayout {
         void onCollapse();
 
         /**
-         * Invoked when the user clicks on the app selection switch
-         */
-        void onAppSelection();
-
-        /**
          * Invoked when the user clicks on the settings button.
          */
         void onSettingsSelection();
@@ -100,6 +90,11 @@ public class AppBarView extends RelativeLayout {
          * Invoked when the user submits a search query.
          */
         void onSearch(String query);
+
+        /**
+         * Invoked when the user clicks on the search button
+         */
+        void onSearchSelection();
     }
 
     /**
@@ -122,11 +117,15 @@ public class AppBarView extends RelativeLayout {
          */
         PLAYING,
         /**
-         * Used to indicate that the user is inside the app selector. In this case we disable
-         * navigation, we show the title of the application and we show the app switch icon
-         * point up
+         * Indicates that the user is currently entering a search query. We show the search bar and
+         * a collapse icon
          */
-        APP_SELECTION
+        SEARCHING,
+        /**
+         * Used whenever the app bar should not display any information such as when MediaCenter
+         * is in an error state
+         */
+        EMPTY
     }
 
     public AppBarView(Context context) {
@@ -161,18 +160,21 @@ public class AppBarView extends RelativeLayout {
         mNavIcon = findViewById(R.id.nav_icon);
         mNavIconContainer = findViewById(R.id.nav_icon_container);
         mNavIconContainer.setOnClickListener(view -> onNavIconClicked());
-        mAppIcon = findViewById(R.id.app_icon);
-        mAppSwitchIcon = findViewById(R.id.app_switch_icon);
-        mAppSwitchContainer = findViewById(R.id.app_switch_container);
-        mAppSwitchContainer.setOnClickListener(view -> onAppSwitchClicked());
+        mAppSelector = findViewById(R.id.app_switch_container);
         mSettingsButton = findViewById(R.id.settings);
         mSettingsButton.setOnClickListener(view -> onSettingsClicked());
-        mSearchText = findViewById(R.id.search);
+        mSearchButton = findViewById(R.id.search);
+        mSearchButton.setOnClickListener(view -> onSearchClicked());
+        mSearchText = findViewById(R.id.search_bar);
         mSearchText.setOnFocusChangeListener(
                 (view, hasFocus) -> {
                     if (hasFocus) {
                         mSearchText.setCursorVisible(true);
+                        ((InputMethodManager)
+                                context.getSystemService(Context.INPUT_METHOD_SERVICE))
+                                .showSoftInput(view, 0);
                     } else {
+                        mSearchText.setCursorVisible(false);
                         ((InputMethodManager)
                                 context.getSystemService(Context.INPUT_METHOD_SERVICE))
                                 .hideSoftInputFromWindow(view.getWindowToken(), 0);
@@ -200,8 +202,6 @@ public class AppBarView extends RelativeLayout {
         });
 
         mTitle = findViewById(R.id.title);
-        mArrowDropDown = getResources().getDrawable(R.drawable.ic_arrow_drop_down, null);
-        mArrowDropUp = getResources().getDrawable(R.drawable.ic_arrow_drop_up, null);
         mArrowBack = getResources().getDrawable(R.drawable.ic_arrow_back, null);
         mCollapse = getResources().getDrawable(R.drawable.ic_expand_more, null);
         mFadeDuration = getResources().getInteger(R.integer.app_selector_fade_duration);
@@ -211,9 +211,16 @@ public class AppBarView extends RelativeLayout {
         getResources().getValue(R.dimen.browse_tab_alpha_unselected, outValue, true);
         mUnselectedTabAlpha = outValue.getFloat();
         mMediaAppTitle = getResources().getString(R.string.media_app_title);
-        mDefaultIcon = getResources().getDrawable(R.drawable.ic_music);
 
         setState(State.BROWSING);
+    }
+
+    public void openAppSelector() {
+        mAppSelector.open();
+    }
+
+    public void closeAppSelector() {
+        mAppSelector.close();
     }
 
     private void onNavIconClicked() {
@@ -221,20 +228,16 @@ public class AppBarView extends RelativeLayout {
             return;
         }
         switch (mState) {
+            case BROWSING:
             case STACKED:
                 mListener.onBack();
                 break;
+            case SEARCHING:
+                hideSearchBar();
             case PLAYING:
                 mListener.onCollapse();
                 break;
         }
-    }
-
-    private void onAppSwitchClicked() {
-        if (mListener == null) {
-            return;
-        }
-        mListener.onAppSelection();
     }
 
     private void onSettingsClicked() {
@@ -242,6 +245,13 @@ public class AppBarView extends RelativeLayout {
             return;
         }
         mListener.onSettingsSelection();
+    }
+
+    private void onSearchClicked() {
+        if (mListener == null) {
+            return;
+        }
+        mListener.onSearchSelection();
     }
 
     private void onSearch(String query) {
@@ -299,40 +309,25 @@ public class AppBarView extends RelativeLayout {
     }
 
     /**
-     * Updates the title to display when the bar is not showing tabs.
+     * Updates the title to display when the bar is not showing tabs. If the provided title is null,
+     * will default to displaying the app name.
      */
     public void setTitle(CharSequence title) {
         mTitle.setText(title != null ? title : mMediaAppTitle);
     }
 
+    /**
+     * Sets the name of the currently displayed media app. This is used as the default title for
+     * playback and the root browse menu
+     */
+    public void setMediaAppName(CharSequence appName) {
+        mMediaAppTitle = appName == null ? getResources().getString(R.string.media_app_title)
+                : appName.toString();
+    }
+
     /** Controls whether the settings button is visible. */
     public void showSettings(boolean show) {
         mSettingsButton.setVisibility(show ? VISIBLE : GONE);
-    }
-
-    /**
-     * Whether content forward browsing is enabled or not
-     */
-    public void setContentForwardEnabled(boolean enabled) {
-        mContentForwardEnabled = enabled;
-    }
-
-    /**
-     * Updates the application icon to show next to the application switcher.
-     */
-    public void setAppIcon(Bitmap icon) {
-        if (icon != null) {
-            mAppIcon.setImageBitmap(icon);
-        } else {
-            mAppIcon.setImageDrawable(mDefaultIcon);
-        }
-    }
-
-    /**
-     * Indicates whether or not the application switcher should be enabled.
-     */
-    public void setAppSelection(boolean enabled) {
-        mAppSwitchIcon.setVisibility(enabled ? View.VISIBLE : View.GONE);
     }
 
     /**
@@ -348,7 +343,26 @@ public class AppBarView extends RelativeLayout {
      */
     public void setSearchSupported(boolean supported) {
         mSearchSupported = supported;
-        mSearchText.setVisibility(mSearchSupported ? View.VISIBLE : View.GONE);
+        mSearchButton.setVisibility(mSearchSupported ? View.VISIBLE : View.GONE);
+    }
+
+    /**
+     * Sets whether the nav icon should be shown
+     */
+    public void setNavIconVisible(boolean visible) {
+        mNavIconContainer.setVisibility(visible ? VISIBLE : INVISIBLE);
+    }
+
+    /**
+     * Sets whether to show tabs or not. If there is no tab content, tabs will be hidden regardless
+     * of this setting. By default, tabs will be shown if there is tab content.
+     */
+    public void setShowTabs(boolean visible) {
+        mShowTabs = visible;
+        // Refresh state to adjust for new tab visibility
+        boolean showTabs = mTabsContainer.getChildCount() > 0 && mShowTabs;
+        mTabsContainer.setVisibility(showTabs ? View.VISIBLE : View.GONE);
+        mTitle.setVisibility(showTabs ? View.GONE : View.VISIBLE);
     }
 
     private void updateTabs() {
@@ -368,47 +382,57 @@ public class AppBarView extends RelativeLayout {
      * Updates the state of the bar.
      */
     public void setState(State state) {
-        boolean hasItems = mTabsContainer.getChildCount() > 0;
+        boolean showTabs = mTabsContainer.getChildCount() > 0 && mShowTabs;
         mState = state;
 
         Transition transition = new Fade().setDuration(mFadeDuration);
         TransitionManager.beginDelayedTransition(this, transition);
-        Log.d(TAG, "Updating state: " + state + " (has items: " + hasItems + ")");
+        Log.d(TAG, "Updating state: " + state + " (show tabs: " + showTabs + ")");
         switch (state) {
-            case BROWSING:
+            case EMPTY:
                 mNavIconContainer.setVisibility(View.GONE);
-                mTabsContainer.setVisibility(hasItems ? View.VISIBLE : View.GONE);
-                mTitle.setVisibility(hasItems ? View.GONE : View.VISIBLE);
-                mAppSwitchIcon.setImageDrawable(mArrowDropDown);
-                mSearchText.setVisibility(mSearchSupported ? View.VISIBLE : View.GONE);
+                mTabsContainer.setVisibility(View.GONE);
+                mTitle.setVisibility(View.GONE);
+                hideSearchBar();
+            case BROWSING:
+                mNavIconContainer.setVisibility(View.INVISIBLE);
+                mNavIcon.setImageDrawable(mArrowBack);
+                mTabsContainer.setVisibility(showTabs ? View.VISIBLE : View.GONE);
+                mTitle.setVisibility(showTabs ? View.GONE : View.VISIBLE);
+                hideSearchBar();
+                mSearchButton.setVisibility(mSearchSupported ? View.VISIBLE : View.GONE);
                 break;
             case STACKED:
                 mNavIcon.setImageDrawable(mArrowBack);
                 mNavIconContainer.setVisibility(View.VISIBLE);
                 mTabsContainer.setVisibility(View.GONE);
                 mTitle.setVisibility(View.VISIBLE);
-                mAppSwitchIcon.setImageDrawable(mArrowDropDown);
-                mSearchText.setVisibility(View.GONE);
+                hideSearchBar();
+                mSearchButton.setVisibility(View.GONE);
                 break;
             case PLAYING:
                 mNavIcon.setImageDrawable(mCollapse);
-                mNavIconContainer.setVisibility(hasItems || !mContentForwardEnabled ? View.GONE
-                        : View.VISIBLE);
+                mNavIconContainer.setVisibility(View.VISIBLE);
                 setActiveItem(null);
-                mTabsContainer.setVisibility(hasItems && mContentForwardEnabled ? View.VISIBLE
-                        : View.GONE);
-                mTitle.setVisibility(hasItems || !mContentForwardEnabled ? View.GONE
-                        : View.VISIBLE);
-                mAppSwitchIcon.setImageDrawable(mArrowDropDown);
-                mSearchText.setVisibility(mSearchSupported ? View.VISIBLE : View.GONE);
+                mTabsContainer.setVisibility(showTabs ? View.VISIBLE : View.GONE);
+                mTitle.setText(mMediaAppTitle);
+                mTitle.setVisibility(showTabs ? View.GONE : View.VISIBLE);
+                hideSearchBar();
+                mSearchButton.setVisibility(mSearchSupported ? View.VISIBLE : View.GONE);
                 break;
-            case APP_SELECTION:
-                mNavIconContainer.setVisibility(View.GONE);
+            case SEARCHING:
+                mNavIcon.setImageDrawable(mCollapse);
+                mNavIconContainer.setVisibility(View.VISIBLE);
                 mTabsContainer.setVisibility(View.GONE);
-                mTitle.setVisibility(mContentForwardEnabled ? View.VISIBLE : View.GONE);
-                mAppSwitchIcon.setImageDrawable(mArrowDropUp);
-                mSearchText.setVisibility(View.GONE);
+                mTitle.setVisibility(View.GONE);
+                mSearchText.setVisibility(View.VISIBLE);
+                mSearchText.requestFocus();
                 break;
         }
+    }
+
+    private void hideSearchBar() {
+        mSearchText.setVisibility(View.GONE);
+        mSearchText.getText().clear();
     }
 }
