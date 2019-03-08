@@ -108,6 +108,7 @@
     <dimen name="media_browse_list_item_icon_size">@*android:dimen/car_primary_icon_size</dimen>
     <dimen name="media_browse_list_item_icon_margin_end">32dp</dimen>
     <dimen name="media_browse_list_item_title_margin_bottom">@*android:dimen/car_padding_1</dimen>
+    <dimen name="media_browse_list_item_arrow_size">@dimen/touch_target_size</dimen>
 
     <!-- media_browse_more_footer.xml-->
     <dimen name="media_browse_more_footer_margin_x">@*android:dimen/car_keyline_1</dimen>
@@ -146,5 +147,9 @@
     <dimen name="fragment_error_margin_top">@*android:dimen/car_padding_4</dimen>
     <dimen name="fragment_error_button_margin_top">80dp</dimen>
     <dimen name="fragment_error_message_margin_side">80dp</dimen>
+
+    <!-- browse_playback_controls.xml.xml -->
+    <item name="title_horizontal_weight" type="dimen" format="float">1.0</item>
+    <item name="playback_controls_horizontal_weight" type="dimen" format="float">1.0</item>
 
 </resources>
