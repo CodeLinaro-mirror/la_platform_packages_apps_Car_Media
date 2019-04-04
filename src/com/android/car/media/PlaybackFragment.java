@@ -22,10 +22,6 @@ import static com.android.car.arch.common.LiveDataFunctions.freezable;
 import android.annotation.Nullable;
 import android.content.Context;
 import android.os.Bundle;
-import android.transition.Transition;
-import android.transition.TransitionInflater;
-import android.transition.TransitionListenerAdapter;
-import android.transition.TransitionManager;
 import android.util.Log;
 import android.view.LayoutInflater;
 import android.view.View;
@@ -36,19 +32,18 @@ import android.widget.TextView;
 
 import androidx.annotation.NonNull;
 import androidx.constraintlayout.widget.ConstraintLayout;
-import androidx.constraintlayout.widget.ConstraintSet;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.MutableLiveData;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
 import com.android.car.apps.common.util.ViewHelper;
+import com.android.car.media.common.MediaAppSelectorWidget;
 import com.android.car.media.common.MediaItemMetadata;
 import com.android.car.media.common.MetadataController;
-import com.android.car.media.common.PlaybackControls;
 import com.android.car.media.common.PlaybackControlsActionBar;
 import com.android.car.media.common.playback.PlaybackViewModel;
-import com.android.car.media.widgets.AppBarView;
+import com.android.car.media.widgets.ViewUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -63,21 +58,41 @@ import java.util.Objects;
 public class PlaybackFragment extends Fragment {
     private static final String TAG = "PlaybackFragment";
 
-    private AppBarView mAppBarView;
+    private View mExpandedControlBarScrim;
     private PlaybackControlsActionBar mPlaybackControls;
     private QueueItemsAdapter mQueueAdapter;
     private RecyclerView mQueue;
+    private ConstraintLayout mMetadataContainer;
+    private SeekBar mSeekBar;
+    private View mQueueButton;
+    private ViewGroup mNavIconContainer;
 
     private MetadataController mMetadataController;
-    private ConstraintLayout mRootView;
+
+    private PlaybackFragmentListener mListener;
 
     private PlaybackViewModel.PlaybackController mController;
     private Long mActiveQueueItemId;
 
     private MutableLiveData<Boolean> mUpdatesPaused = dataOf(false);
 
+    private boolean mHasQueue;
     private boolean mQueueIsVisible;
 
+    private int mFadeDuration;
+
+    /**
+     * PlaybackFragment listener
+     */
+    public interface PlaybackFragmentListener {
+        /**
+         * Invoked when the user clicks on the collapse button
+         */
+        void onCollapse();
+
+        /** Invoked when the user clicks on the queue button. */
+        void onQueueClicked();
+    }
 
     public class QueueViewHolder extends RecyclerView.ViewHolder {
 
@@ -148,8 +163,20 @@ public class PlaybackFragment extends Fragment {
     public View onCreateView(@NonNull LayoutInflater inflater, final ViewGroup container,
             Bundle savedInstanceState) {
         View view = inflater.inflate(R.layout.fragment_playback, container, false);
-        mRootView = view.findViewById(R.id.playback_container);
         mQueue = view.findViewById(R.id.queue_list);
+        mMetadataContainer = view.findViewById(R.id.metadata_container);
+        mSeekBar = view.findViewById(R.id.seek_bar);
+        mQueueButton = view.findViewById(R.id.queue_button);
+        mQueueButton.setOnClickListener(button -> onQueueClicked());
+        mNavIconContainer = view.findViewById(R.id.nav_icon_container);
+        mNavIconContainer.setOnClickListener(nav -> onCollapse());
+        mExpandedControlBarScrim = view.findViewById(R.id.playback_controls_expanded_scrim);
+        mExpandedControlBarScrim.setAlpha(0f);
+        mExpandedControlBarScrim.setOnClickListener(scrim -> mPlaybackControls.close());
+        mExpandedControlBarScrim.setClickable(false);
+
+        MediaAppSelectorWidget appIcon = view.findViewById(R.id.app_icon_container);
+        appIcon.setFragmentActivity(getActivity());
 
         getPlaybackViewModel().getPlaybackController().observe(getViewLifecycleOwner(),
                 controller -> mController = controller);
@@ -162,7 +189,6 @@ public class PlaybackFragment extends Fragment {
     @Override
     public void onAttach(Context context) {
         super.onAttach(context);
-        mAppBarView = ((AppBarView.AppBarProvider)context).getAppBar();
     }
 
     @Override
@@ -173,10 +199,24 @@ public class PlaybackFragment extends Fragment {
     private void initPlaybackControls(PlaybackControlsActionBar playbackControls) {
         mPlaybackControls = playbackControls;
         mPlaybackControls.setModel(getPlaybackViewModel(), getViewLifecycleOwner());
-        mPlaybackControls.setAnimationViewGroup(mRootView);
+        mPlaybackControls.registerExpandCollapseCallback((expanding) -> {
+            // We use clickable instead of visibility VISIBLE/GONE because it breaks the
+            // ControlBar's slide animation, causing the ControlBar to jitter at the end.
+            // This should eventually be replaced by a proper animation model
+            // (as well as ControlBar)
+            mExpandedControlBarScrim.setClickable(expanding);
+            mExpandedControlBarScrim.animate()
+                    .alpha(expanding ? 1.0f : 0f)
+                    .setDuration(getContext().getResources().getInteger(
+                            expanding ? R.integer.control_bar_expand_anim_duration
+                                    : R.integer.control_bar_collapse_anim_duration));
+        });
     }
 
     private void initQueue() {
+        mFadeDuration = getResources().getInteger(
+                R.integer.fragment_playback_queue_fade_duration_ms);
+
         mQueue.setVerticalFadingEdgeEnabled(
                 getResources().getBoolean(R.bool.queue_fading_edge_length_enabled));
         mQueueAdapter = new QueueItemsAdapter(null);
@@ -192,11 +232,12 @@ public class PlaybackFragment extends Fragment {
         mQueue.setAdapter(mQueueAdapter);
         mQueue.setLayoutManager(new LinearLayoutManager(getContext()));
 
-        freezable(mUpdatesPaused, getPlaybackViewModel().getQueue()).observe(this, this::setQueue);
+        freezable(mUpdatesPaused, getPlaybackViewModel().getQueue()).observe(this,
+                this::setQueue);
 
         getPlaybackViewModel().hasQueue().observe(getViewLifecycleOwner(), hasQueue -> {
             boolean enableQueue = (hasQueue != null) && hasQueue;
-            mAppBarView.setHasQueue(enableQueue);
+            setHasQueue(enableQueue);
             if (mQueueIsVisible && !enableQueue) {
                 toggleQueueVisibility();
             }
@@ -212,13 +253,16 @@ public class PlaybackFragment extends Fragment {
     private void initMetadataController(View view) {
         ImageView albumArt = view.findViewById(R.id.album_art);
         TextView title = view.findViewById(R.id.title);
-        TextView subtitle = view.findViewById(R.id.subtitle);
+        TextView albumTitle = view.findViewById(R.id.album_title);
+        TextView artist = view.findViewById(R.id.artist);
         SeekBar seekbar = view.findViewById(R.id.seek_bar);
-        TextView time = view.findViewById(R.id.time);
+        View timeGroup =  view.findViewById(R.id.progress_text_container);
+        TextView curTime = view.findViewById(R.id.current_time);
+        TextView maxTime = view.findViewById(R.id.max_time);
         mMetadataController = new MetadataController(getViewLifecycleOwner(),
-                getPlaybackViewModel(), mUpdatesPaused,
-                title, subtitle, time, seekbar, albumArt, getResources()
-                .getDimensionPixelSize(R.dimen.playback_album_art_size_large));
+                getPlaybackViewModel(), mUpdatesPaused, title, albumTitle, artist, timeGroup,
+                curTime, maxTime, seekbar, albumArt,
+                getResources().getDimensionPixelSize(R.dimen.playback_album_art_size));
     }
 
     /**
@@ -226,30 +270,26 @@ public class PlaybackFragment extends Fragment {
      */
     public void toggleQueueVisibility() {
         mQueueIsVisible = !mQueueIsVisible;
-        mAppBarView.activateQueueButton(mQueueIsVisible);
+        mQueueButton.setActivated(mQueueIsVisible);
+        if (mQueueIsVisible) {
+            ViewUtils.hideViewAnimated(mMetadataContainer, mFadeDuration);
+            ViewUtils.hideViewAnimated(mSeekBar, mFadeDuration);
+            ViewUtils.showViewAnimated(mQueue, mFadeDuration);
+        } else {
+            ViewUtils.hideViewAnimated(mQueue, mFadeDuration);
+            ViewUtils.showViewAnimated(mMetadataContainer, mFadeDuration);
+            ViewUtils.showViewAnimated(mSeekBar, mFadeDuration);
+        }
+    }
 
-        Transition transition = TransitionInflater.from(getContext()).inflateTransition(
-                mQueueIsVisible ? R.transition.queue_in : R.transition.queue_out);
-        transition.addListener(new TransitionListenerAdapter() {
+    /** Sets whether the source has a queue. */
+    private void setHasQueue(boolean hasQueue) {
+        mHasQueue = hasQueue;
+        updateQueueVisibility();
+    }
 
-            @Override
-            public void onTransitionStart(Transition transition) {
-                super.onTransitionStart(transition);
-                mUpdatesPaused.setValue(true);
-            }
-
-            @Override
-            public void onTransitionEnd(Transition transition) {
-                mUpdatesPaused.setValue(false);
-                mQueue.scrollToPosition(0);
-            }
-        });
-        TransitionManager.beginDelayedTransition(mRootView, transition);
-        ConstraintSet constraintSet = new ConstraintSet();
-        constraintSet.clone(mRootView.getContext(),
-                mQueueIsVisible ? R.layout.fragment_playback_with_queue
-                        : R.layout.fragment_playback);
-        constraintSet.applyTo(mRootView);
+    private void updateQueueVisibility() {
+        mQueueButton.setVisibility(mHasQueue ? View.VISIBLE : View.GONE);
     }
 
     private void onQueueItemClicked(MediaItemMetadata item) {
@@ -267,5 +307,25 @@ public class PlaybackFragment extends Fragment {
 
     private PlaybackViewModel getPlaybackViewModel() {
         return PlaybackViewModel.get(getActivity().getApplication());
+    }
+
+    /**
+     * Sets a listener of this PlaybackFragment events. In order to avoid memory leaks, consumers
+     * must reset this reference by setting the listener to null.
+     */
+    public void setListener(PlaybackFragmentListener listener) {
+        mListener = listener;
+    }
+
+    private void onCollapse() {
+        if (mListener != null) {
+            mListener.onCollapse();
+        }
+    }
+
+    private void onQueueClicked() {
+        if (mListener != null) {
+            mListener.onQueueClicked();
+        }
     }
 }
