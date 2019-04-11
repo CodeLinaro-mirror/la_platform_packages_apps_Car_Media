@@ -28,6 +28,7 @@
         android:layout_height="match_parent"
         android:clickable="true"
         android:focusable="true"
+        android:paddingTop="@dimen/browse_fragment_top_padding"
         android:paddingBottom="@dimen/browse_fragment_bottom_padding"
         android:clipToPadding="false"
         android:visibility="gone" />
