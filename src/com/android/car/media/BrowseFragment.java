@@ -105,10 +105,12 @@ public class BrowseFragment extends Fragment {
      * Moves the user one level up in the browse tree, if possible.
      */
     public void navigateBack() {
-        mBrowseStack.pop();
-        mMediaBrowserViewModel.search(mSearchQuery);
-        mMediaBrowserViewModel.setCurrentBrowseId(getCurrentMediaItemId());
-        getParent().onBackStackChanged();
+        if (!mBrowseStack.empty()) {
+            mBrowseStack.pop();
+            mMediaBrowserViewModel.search(mSearchQuery);
+            mMediaBrowserViewModel.setCurrentBrowseId(getCurrentMediaItemId());
+            getParent().onBackStackChanged();
+        }
     }
 
     @NonNull
@@ -198,9 +200,6 @@ public class BrowseFragment extends Fragment {
         int numColumns = view.getContext().getResources().getInteger(R.integer.num_browse_columns);
         GridLayoutManager gridLayoutManager = new GridLayoutManager(getContext(), numColumns);
 
-        mBrowseList.setVerticalFadingEdgeEnabled(true);
-        mBrowseList.setFadingEdgeLength(getResources()
-                .getDimensionPixelSize(R.dimen.browse_grid_fading_edge_length));
         mBrowseList.setLayoutManager(gridLayoutManager);
         mBrowseList.addItemDecoration(new GridSpacingItemDecoration(
                 getResources().getDimensionPixelSize(R.dimen.grid_item_spacing),
@@ -216,8 +215,6 @@ public class BrowseFragment extends Fragment {
             mMediaBrowserViewModel.search(mSearchQuery);
             mMediaBrowserViewModel.setCurrentBrowseId(getCurrentMediaItemId());
         }
-        mMediaBrowserViewModel.contentStyleEnabled().observe(this, enabled ->
-                mBrowseAdapter.setContentStyleEnabled(enabled));
         mMediaBrowserViewModel.rootBrowsableHint().observe(this, hint ->
                 mBrowseAdapter.setRootBrowsableViewType(hint));
         mMediaBrowserViewModel.rootPlayableHint().observe(this, hint ->
