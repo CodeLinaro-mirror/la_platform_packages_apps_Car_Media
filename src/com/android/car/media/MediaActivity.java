@@ -207,7 +207,7 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
 
         mPlaybackFragment = new PlaybackFragment();
         mPlaybackFragment.setListener(mPlaybackFragmentListener);
-        mSearchFragment = BrowseFragment.newSearchInstance(null);
+        mSearchFragment = BrowseFragment.newSearchInstance();
         mAppSelectionFragment = new AppSelectionFragment();
         int fadeDuration = getResources().getInteger(R.integer.app_selector_fade_duration);
         mAppSelectionFragment.setEnterTransition(new Fade().setDuration(fadeDuration));
@@ -325,6 +325,7 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
             mAppBarView.setTitle(null);
             updateTabs(null);
             getInnerViewModel().setMode(Mode.BROWSING);
+            getInnerViewModel().setErrorState(false);
             String packageName = mediaSource.getPackageName();
             updateSourcePreferences(packageName);
 
