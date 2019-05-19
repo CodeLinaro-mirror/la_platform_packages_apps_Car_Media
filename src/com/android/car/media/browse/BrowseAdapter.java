@@ -24,7 +24,6 @@ import android.view.ViewGroup;
 
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
-import androidx.car.widget.PagedListView;
 import androidx.recyclerview.widget.DiffUtil;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.ListAdapter;
@@ -62,7 +61,6 @@ public class BrowseAdapter extends ListAdapter<BrowseViewData, BrowseViewHolder>
     private MediaItemMetadata mParentMediaItem;
     private int mMaxSpanSize = 1;
 
-    private boolean mContentStyleEnabled = false;
     private BrowseItemViewType mRootBrowsableViewType = BrowseItemViewType.LIST_ITEM;
     private BrowseItemViewType mRootPlayableViewType = BrowseItemViewType.LIST_ITEM;
 
@@ -143,10 +141,6 @@ public class BrowseAdapter extends ListAdapter<BrowseViewData, BrowseViewHolder>
      */
     public void setMaxSpanSize(int maxSpanSize) {
         mMaxSpanSize = maxSpanSize;
-    }
-
-    public void setContentStyleEnabled(boolean enabled) {
-        mContentStyleEnabled = enabled;
     }
 
     public void setRootBrowsableViewType(int hintValue) {
@@ -232,8 +226,14 @@ public class BrowseAdapter extends ListAdapter<BrowseViewData, BrowseViewHolder>
             if (title == null) {
                 title = "";
             }
-            result.add(new BrowseViewData(title, BrowseItemViewType.HEADER,
-                    view -> BrowseAdapter.this.notify(notification)));
+            View.OnClickListener listener = notification != null ?
+                    view -> BrowseAdapter.this.notify(notification) :
+                    null;
+            result.add(new BrowseViewData(title, BrowseItemViewType.HEADER, listener));
+        }
+
+        void addSpacer() {
+            result.add(new BrowseViewData(BrowseItemViewType.SPACER, null));
         }
 
         List<BrowseViewData> build() {
@@ -246,7 +246,7 @@ public class BrowseAdapter extends ListAdapter<BrowseViewData, BrowseViewHolder>
      * flickering, the flatting will stop at the first "loading" section, avoiding unnecessary
      * insertion animations during the initial data load.
      */
-    private List<BrowseViewData> generateViewData(Collection<MediaItemMetadata> items) {
+    private List<BrowseViewData> generateViewData(List<MediaItemMetadata> items) {
         ItemsBuilder itemsBuilder = new ItemsBuilder();
         if (Log.isLoggable(TAG, Log.VERBOSE)) {
             Log.v(TAG, "Generating browse view from:");
@@ -261,12 +261,13 @@ public class BrowseAdapter extends ListAdapter<BrowseViewData, BrowseViewHolder>
 
         if (mTitle != null) {
             itemsBuilder.addTitle(mTitle, Observer::onTitleClicked);
+        } else if (!items.isEmpty() && items.get(0).getTitleGrouping() == null) {
+            itemsBuilder.addSpacer();
         }
-
         String currentTitleGrouping = null;
         for (MediaItemMetadata item : items) {
             String titleGrouping = item.getTitleGrouping();
-            if (mContentStyleEnabled && !Objects.equals(currentTitleGrouping, titleGrouping)) {
+            if (!Objects.equals(currentTitleGrouping, titleGrouping)) {
                 currentTitleGrouping = titleGrouping;
                 itemsBuilder.addTitle(titleGrouping, null);
             }
@@ -283,7 +284,7 @@ public class BrowseAdapter extends ListAdapter<BrowseViewData, BrowseViewHolder>
     }
 
     private BrowseItemViewType getBrowsableViewType(@Nullable MediaItemMetadata mediaItem) {
-        if (mediaItem == null || !mContentStyleEnabled) {
+        if (mediaItem == null) {
             return BrowseItemViewType.LIST_ITEM;
         }
         if (mediaItem.getBrowsableContentStyleHint() == 0) {
@@ -293,7 +294,7 @@ public class BrowseAdapter extends ListAdapter<BrowseViewData, BrowseViewHolder>
     }
 
     private BrowseItemViewType getPlayableViewType(@Nullable MediaItemMetadata mediaItem) {
-        if (mediaItem == null || !mContentStyleEnabled) {
+        if (mediaItem == null) {
             return BrowseItemViewType.LIST_ITEM;
         }
         if (mediaItem.getPlayableContentStyleHint() == 0) {

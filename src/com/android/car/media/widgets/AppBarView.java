@@ -2,7 +2,6 @@ package com.android.car.media.widgets;
 
 import android.annotation.Nullable;
 import android.content.Context;
-import android.content.res.TypedArray;
 import android.graphics.drawable.Drawable;
 import android.text.Editable;
 import android.text.TextUtils;
@@ -12,7 +11,6 @@ import android.transition.Transition;
 import android.transition.TransitionManager;
 import android.util.AttributeSet;
 import android.util.Log;
-import android.util.TypedValue;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -20,10 +18,13 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.ImageView;
-import android.widget.LinearLayout;
-import android.widget.RelativeLayout;
 import android.widget.TextView;
 
+import androidx.constraintlayout.widget.ConstraintLayout;
+import androidx.constraintlayout.widget.ConstraintSet;
+
+import com.android.car.apps.common.UxrImageView;
+import com.android.car.apps.common.widget.CarTabLayout;
 import com.android.car.media.R;
 import com.android.car.media.common.MediaAppSelectorWidget;
 import com.android.car.media.common.MediaItemMetadata;
@@ -32,26 +33,23 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Media template application bar. A detailed explanation of all possible states of this
- * application bar can be seen at {@link AppBarView.State}.
+ * Media template application bar. The callers should set properties via the public methods (e.g.,
+ * {@link setItems()}, {@link setTitle()}, {@link setHasSettings()}), and set the visibility of the
+ * views via {@link setState()}. A detailed explanation of all possible states of this application
+ * bar can be seen at {@link AppBarView.State}.
  */
-public class AppBarView extends RelativeLayout {
+public class AppBarView extends ConstraintLayout {
     private static final String TAG = "AppBarView";
-    /** Default number of tabs to show on this app bar */
-    private static int DEFAULT_MAX_TABS = 4;
 
-    private LinearLayout mTabsContainer;
+    private CarTabLayout<MediaItemTab> mTabsContainer;
     private ImageView mNavIcon;
     private ViewGroup mNavIconContainer;
     private TextView mTitle;
     /** Visible if mHasSettings && mShowSettings. */
-    private View mSettingsButton;
+    private UxrImageView mSettingsButton;
     private boolean mHasSettings;
     private boolean mShowSettings;
     private View mSearchButton;
-    private View mQueueButton;
-    private boolean mHasQueue;
-    private boolean mShowQueue;
     private EditText mSearchText;
     private MediaAppSelectorWidget mAppSelector;
     private Context mContext;
@@ -61,12 +59,9 @@ public class AppBarView extends RelativeLayout {
     private State mState = State.BROWSING;
     private AppBarListener mListener;
     private int mFadeDuration;
-    private float mSelectedTabAlpha;
-    private float mUnselectedTabAlpha;
-    private MediaItemMetadata mSelectedItem;
     private String mMediaAppTitle;
     private boolean mSearchSupported;
-    private boolean mShowTabs = true;
+    private int mMaxRows;
 
     public interface AppBarProvider {
         AppBarView getAppBar();
@@ -105,9 +100,6 @@ public class AppBarView extends RelativeLayout {
          * Invoked when the user clicks on the search button
          */
         void onSearchSelection();
-
-        /** Invoked when the user clicks on the queue button. */
-        void onQueueClicked();
     }
 
     /**
@@ -150,26 +142,30 @@ public class AppBarView extends RelativeLayout {
     }
 
     public AppBarView(Context context, AttributeSet attrs, int defStyleAttr) {
-        this(context, attrs, defStyleAttr, 0);
+        super(context, attrs, defStyleAttr);
+        init(context, attrs, defStyleAttr);
     }
 
-    public AppBarView(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
-        super(context, attrs, defStyleAttr, defStyleRes);
-        init(context, attrs, defStyleAttr, defStyleRes);
-    }
-
-    private void init(Context context, AttributeSet attrs, int defStyleAttr, int defStyleRes) {
-        TypedArray ta = context.obtainStyledAttributes(
-                attrs, R.styleable.AppBarView, defStyleAttr, defStyleRes);
-        mMaxTabs = ta.getInteger(R.styleable.AppBarView_max_tabs, DEFAULT_MAX_TABS);
-        ta.recycle();
+    private void init(Context context, AttributeSet attrs, int defStyleAttr) {
+        mMaxTabs = context.getResources().getInteger(R.integer.max_tabs);
 
         LayoutInflater inflater = (LayoutInflater) context
                 .getSystemService(Context.LAYOUT_INFLATER_SERVICE);
         inflater.inflate(R.layout.appbar_view, this, true);
 
         mContext = context;
+        mMaxRows = mContext.getResources().getInteger(R.integer.num_app_bar_view_rows);
+
         mTabsContainer = findViewById(R.id.tabs);
+        mTabsContainer.addOnCarTabSelectedListener(
+                new CarTabLayout.SimpleOnCarTabSelectedListener<MediaItemTab>() {
+                    @Override
+                    public void onCarTabSelected(MediaItemTab mediaItemTab) {
+                        if (mListener != null) {
+                            mListener.onTabSelected(mediaItemTab.getItem());
+                        }
+                    }
+                });
         mNavIcon = findViewById(R.id.nav_icon);
         mNavIconContainer = findViewById(R.id.nav_icon_container);
         mNavIconContainer.setOnClickListener(view -> onNavIconClicked());
@@ -178,9 +174,6 @@ public class AppBarView extends RelativeLayout {
         mSettingsButton.setOnClickListener(view -> onSettingsClicked());
         mSearchButton = findViewById(R.id.search);
         mSearchButton.setOnClickListener(view -> onSearchClicked());
-
-        mQueueButton = findViewById(R.id.queue);
-        mQueueButton.setOnClickListener(view -> onQueueClicked());
 
         mSearchText = findViewById(R.id.search_bar);
         mSearchText.setOnFocusChangeListener(
@@ -222,11 +215,6 @@ public class AppBarView extends RelativeLayout {
         mArrowBack = getResources().getDrawable(R.drawable.ic_arrow_back, null);
         mCollapse = getResources().getDrawable(R.drawable.ic_expand_more, null);
         mFadeDuration = getResources().getInteger(R.integer.app_selector_fade_duration);
-        TypedValue outValue = new TypedValue();
-        getResources().getValue(R.dimen.browse_tab_alpha_selected, outValue, true);
-        mSelectedTabAlpha = outValue.getFloat();
-        getResources().getValue(R.dimen.browse_tab_alpha_unselected, outValue, true);
-        mUnselectedTabAlpha = outValue.getFloat();
         mMediaAppTitle = getResources().getString(R.string.media_app_title);
 
         setState(State.BROWSING);
@@ -271,13 +259,6 @@ public class AppBarView extends RelativeLayout {
         mListener.onSearchSelection();
     }
 
-    private void onQueueClicked() {
-        if (mListener == null) {
-            return;
-        }
-        mListener.onQueueClicked();
-    }
-
     private void onSearch(String query) {
         if (mListener == null || TextUtils.isEmpty(query)) {
             return;
@@ -299,27 +280,13 @@ public class AppBarView extends RelativeLayout {
      * @param items list of tabs to show, or null if no tabs should be shown.
      */
     public void setItems(@Nullable List<MediaItemMetadata> items) {
-        mTabsContainer.removeAllViews();
+        mTabsContainer.clearAllCarTabs();
 
         if (items != null && !items.isEmpty()) {
             int count = 0;
-            int padding = mContext.getResources().getDimensionPixelSize(R.dimen.car_padding_4);
-            int tabWidth = mContext.getResources().getDimensionPixelSize(R.dimen.browse_tab_width) +
-                    2 * padding;
-            LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(
-                    tabWidth, ViewGroup.LayoutParams.MATCH_PARENT);
             for (MediaItemMetadata item : items) {
-                MediaItemTabView tab = new MediaItemTabView(mContext, item);
-                mTabsContainer.addView(tab);
-                tab.setLayoutParams(layoutParams);
-                tab.setOnClickListener(view -> {
-                    if (mListener != null) {
-                        mListener.onTabSelected(item);
-                    }
-                });
-                tab.setPadding(padding, 0, padding, 0);
-                tab.requestLayout();
-                tab.setTag(item);
+                MediaItemTab tab = new MediaItemTab(mContext, item);
+                mTabsContainer.addCarTab(tab);
 
                 count++;
                 if (count >= mMaxTabs) {
@@ -364,32 +331,20 @@ public class AppBarView extends RelativeLayout {
         mSettingsButton.setVisibility(mHasSettings && mShowSettings ? VISIBLE : GONE);
     }
 
-    /** Sets the active state on the queue button. */
-    public void activateQueueButton(boolean active) {
-        mQueueButton.setActivated(active);
-    }
-
-    /** Sets whether the source has a queue (not all screens show it). */
-    public void setHasQueue(boolean hasQueue) {
-        mHasQueue = hasQueue;
-        updateQueueVisibility();
-    }
-
-    private void showQueue(boolean showQueue) {
-        mShowQueue = showQueue;
-        updateQueueVisibility();
-    }
-
-    private void updateQueueVisibility() {
-        mQueueButton.setVisibility(mHasQueue && mShowQueue ? VISIBLE : GONE);
-    }
-
     /**
      * Updates the currently active item
      */
     public void setActiveItem(MediaItemMetadata item) {
-        mSelectedItem = item;
-        updateTabs();
+        for (int i = 0; i < mTabsContainer.getCarTabCount(); i++) {
+            MediaItemTab mediaItemTab = mTabsContainer.get(i);
+            boolean match = item != null && Objects.equals(
+                    item.getId(),
+                    mediaItemTab.getItem().getId());
+            if (match) {
+                mTabsContainer.selectCarTab(mediaItemTab);
+                return;
+            }
+        }
     }
 
     /**
@@ -401,95 +356,57 @@ public class AppBarView extends RelativeLayout {
     }
 
     /**
-     * Sets whether the nav icon should be shown
+     * Sets whether to show tabs or not. The caller should make sure tabs has at least 1 item before
+     * showing tabs.
      */
-    public void setNavIconVisible(boolean visible) {
-        mNavIconContainer.setVisibility(visible ? VISIBLE : INVISIBLE);
-    }
-
-    /**
-     * Sets whether to show tabs or not. If there is no tab content, tabs will be hidden regardless
-     * of this setting. By default, tabs will be shown if there is tab content.
-     */
-    public void setShowTabs(boolean visible) {
-        mShowTabs = visible;
+    private void setShowTabs(boolean visible) {
         // Refresh state to adjust for new tab visibility
-        boolean showTabs = mTabsContainer.getChildCount() > 0 && mShowTabs;
-        mTabsContainer.setVisibility(showTabs ? View.VISIBLE : View.GONE);
-        mTitle.setVisibility(showTabs ? View.GONE : View.VISIBLE);
-    }
-
-    private void updateTabs() {
-        for (int i = 0; i < mTabsContainer.getChildCount(); i++) {
-            View child = mTabsContainer.getChildAt(i);
-            if (child instanceof MediaItemTabView) {
-                MediaItemTabView tabView = (MediaItemTabView) child;
-                boolean match = mSelectedItem != null && Objects.equals(
-                        mSelectedItem.getId(),
-                        ((MediaItemMetadata) tabView.getTag()).getId());
-                tabView.setAlpha(match ? mSelectedTabAlpha : mUnselectedTabAlpha);
-            }
-        }
+        mTabsContainer.setVisibility(visible ? View.VISIBLE : View.GONE);
     }
 
     /**
      * Updates the state of the bar.
      */
     public void setState(State state) {
-        boolean showTabs = mTabsContainer.getChildCount() > 0 && mShowTabs;
         mState = state;
-
-        Transition transition = new Fade().setDuration(mFadeDuration);
-        TransitionManager.beginDelayedTransition(this, transition);
-        Log.d(TAG, "Updating state: " + state + " (show tabs: " + showTabs + ")");
+        final boolean hasTabs = mTabsContainer.getCarTabCount() > 0;
+        final boolean showTitle = !hasTabs || mMaxRows == 2;
+        Log.d(TAG, "Updating state: " + state + " (has tabs: " + hasTabs + ")");
         switch (state) {
             case EMPTY:
                 mNavIconContainer.setVisibility(View.GONE);
-                mTabsContainer.setVisibility(View.GONE);
+                setShowTabs(false);
                 mTitle.setVisibility(View.GONE);
                 hideSearchBar();
-                showQueue(false);
                 showSettings(true);
+                break;
             case BROWSING:
-                mNavIconContainer.setVisibility(View.INVISIBLE);
                 mNavIcon.setImageDrawable(mArrowBack);
-                mTabsContainer.setVisibility(showTabs ? View.VISIBLE : View.GONE);
-                mTitle.setVisibility(showTabs ? View.GONE : View.VISIBLE);
+                mNavIconContainer.setVisibility(View.GONE);
+                setShowTabs(hasTabs);
+                mTitle.setVisibility(showTitle ? View.VISIBLE : View.GONE);
                 hideSearchBar();
                 mSearchButton.setVisibility(mSearchSupported ? View.VISIBLE : View.GONE);
-                showQueue(false);
                 showSettings(true);
                 break;
             case STACKED:
                 mNavIcon.setImageDrawable(mArrowBack);
                 mNavIconContainer.setVisibility(View.VISIBLE);
-                mTabsContainer.setVisibility(View.GONE);
+                setShowTabs(false);
                 mTitle.setVisibility(View.VISIBLE);
                 hideSearchBar();
-                mSearchButton.setVisibility(View.GONE);
-                showQueue(false);
+                mSearchButton.setVisibility(mSearchSupported ? View.VISIBLE : View.GONE);
                 showSettings(true);
                 break;
             case PLAYING:
-                mNavIcon.setImageDrawable(mCollapse);
-                mNavIconContainer.setVisibility(View.VISIBLE);
-                setActiveItem(null);
-                mTabsContainer.setVisibility(View.GONE);
-                mTitle.setText(mMediaAppTitle);
-                mTitle.setVisibility(View.VISIBLE);
-                hideSearchBar();
-                mSearchButton.setVisibility(View.GONE);
-                showQueue(true);
-                showSettings(false);
                 break;
             case SEARCHING:
                 mNavIcon.setImageDrawable(mCollapse);
                 mNavIconContainer.setVisibility(View.VISIBLE);
-                mTabsContainer.setVisibility(View.GONE);
+                setShowTabs(false);
                 mTitle.setVisibility(View.GONE);
                 mSearchText.setVisibility(View.VISIBLE);
                 mSearchText.requestFocus();
-                showQueue(false);
                 showSettings(true);
                 break;
         }
