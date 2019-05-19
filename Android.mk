@@ -41,15 +41,18 @@ LOCAL_DEX_PREOPT := false
 
 LOCAL_JAVA_LIBRARIES += android.car
 
-LOCAL_STATIC_ANDROID_LIBRARIES += \
-    androidx.car_car \
-    androidx-constraintlayout_constraintlayout \
-    car-apps-common \
-    car-media-common \
-    car-theme-lib
-
 LOCAL_STATIC_JAVA_LIBRARIES += \
     androidx-constraintlayout_constraintlayout-solver
+
+LOCAL_STATIC_ANDROID_LIBRARIES += \
+    androidx-constraintlayout_constraintlayout \
+    car-apps-common \
+    car-media-common
+
+# Including the resources for the static android libraries allows to pick up their static overlays.
+LOCAL_RESOURCE_DIR += \
+    $(LOCAL_PATH)/../libs/car-apps-common/res \
+    $(LOCAL_PATH)/../libs/car-media-common/res
 
 include $(BUILD_PACKAGE)
 
