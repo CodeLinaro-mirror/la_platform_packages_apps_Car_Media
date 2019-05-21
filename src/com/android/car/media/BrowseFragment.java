@@ -18,12 +18,14 @@ package com.android.car.media;
 
 import static com.android.car.apps.common.FragmentUtils.checkParent;
 import static com.android.car.apps.common.FragmentUtils.requireParent;
+import static com.android.car.arch.common.LiveDataFunctions.ifThenElse;
 
 import android.annotation.NonNull;
 import android.annotation.Nullable;
 import android.content.Context;
 import android.os.Bundle;
 import android.os.Handler;
+import android.text.TextUtils;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -33,16 +35,19 @@ import android.widget.ProgressBar;
 import android.widget.TextView;
 
 import androidx.fragment.app.Fragment;
+import androidx.lifecycle.LiveData;
+import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModelProviders;
 import androidx.recyclerview.widget.GridLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
+import com.android.car.apps.common.util.ViewUtils;
+import com.android.car.arch.common.FutureData;
 import com.android.car.media.browse.BrowseAdapter;
 import com.android.car.media.common.GridSpacingItemDecoration;
 import com.android.car.media.common.MediaItemMetadata;
 import com.android.car.media.common.browse.MediaBrowserViewModel;
 import com.android.car.media.common.source.MediaSourceViewModel;
-import com.android.car.media.widgets.ViewUtils;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -50,11 +55,14 @@ import java.util.Stack;
 
 /**
  * A {@link Fragment} that implements the content forward browsing experience.
+ *
+ * This can be used to display either search or browse results at the root level. Deeper levels will
+ * be handled the same way between search and browse, using a backstack to return to the root.
  */
 public class BrowseFragment extends Fragment {
     private static final String TAG = "BrowseFragment";
     private static final String TOP_MEDIA_ITEM_KEY = "top_media_item";
-    private static final String SEARCH_QUERY_KEY = "search_query";
+    private static final String SEARCH_KEY = "search_config";
     private static final String BROWSE_STACK_KEY = "browse_stack";
 
     private RecyclerView mBrowseList;
@@ -66,6 +74,9 @@ public class BrowseFragment extends Fragment {
     private String mSearchQuery;
     private int mFadeDuration;
     private int mProgressBarDelay;
+    private boolean mIsSearchFragment;
+    // todo(b/130760002): Create new browse fragments at deeper levels.
+    private MutableLiveData<Boolean> mShowSearchResults = new MutableLiveData<>();
     private Handler mHandler = new Handler();
     private Stack<MediaItemMetadata> mBrowseStack = new Stack<>();
     private MediaBrowserViewModel.WithMutableBrowseId mMediaBrowserViewModel;
@@ -110,6 +121,10 @@ public class BrowseFragment extends Fragment {
             mMediaBrowserViewModel.search(mSearchQuery);
             mMediaBrowserViewModel.setCurrentBrowseId(getCurrentMediaItemId());
             getParent().onBackStackChanged();
+            adjustBrowseTopPadding();
+        }
+        if (mBrowseStack.isEmpty()) {
+            mShowSearchResults.setValue(mIsSearchFragment);
         }
     }
 
@@ -126,7 +141,8 @@ public class BrowseFragment extends Fragment {
     }
 
     /**
-     * Creates a new instance of this fragment.
+     * Creates a new instance of this fragment. The root browse id will be the one provided to this
+     * method.
      *
      * @param item media tree node to display on this fragment.
      * @return a fully initialized {@link BrowseFragment}
@@ -140,22 +156,33 @@ public class BrowseFragment extends Fragment {
     }
 
     /**
-     * Creates a new instance of this fragment.
+     * Creates a new instance of this fragment, meant to display search results. The root browse
+     * screen will be the search results for the provided query.
      *
-     * @param searchQuery Search query to display results for.
      * @return a fully initialized {@link BrowseFragment}
      */
-    public static BrowseFragment newSearchInstance(String searchQuery) {
+    public static BrowseFragment newSearchInstance() {
         BrowseFragment fragment = new BrowseFragment();
         Bundle args = new Bundle();
-        args.putString(SEARCH_QUERY_KEY, searchQuery);
+        args.putBoolean(SEARCH_KEY, true);
         fragment.setArguments(args);
         return fragment;
     }
 
-    public void updateSearchQuery(String query) {
+    public void updateSearchQuery(@Nullable String query) {
         mSearchQuery = query;
         mMediaBrowserViewModel.search(query);
+    }
+
+    /**
+     * Clears search state from this fragment, removes any UI elements from previous results.
+     */
+    public void resetSearchState() {
+        updateSearchQuery(null);
+        mBrowseAdapter.submitItems(null, null);
+        stopLoadingIndicator();
+        ViewUtils.hideViewAnimated(mErrorIcon, mFadeDuration);
+        ViewUtils.hideViewAnimated(mErrorMessage, mFadeDuration);
     }
 
     @Override
@@ -164,7 +191,8 @@ public class BrowseFragment extends Fragment {
         Bundle arguments = getArguments();
         if (arguments != null) {
             mTopMediaItem = arguments.getParcelable(TOP_MEDIA_ITEM_KEY);
-            mSearchQuery = arguments.getString(SEARCH_QUERY_KEY);
+            mIsSearchFragment = arguments.getBoolean(SEARCH_KEY, false);
+            mShowSearchResults.setValue(mIsSearchFragment);
         }
         if (savedInstanceState != null) {
             List<MediaItemMetadata> savedStack =
@@ -188,7 +216,8 @@ public class BrowseFragment extends Fragment {
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, final ViewGroup container,
             Bundle savedInstanceState) {
-        View view = inflater.inflate(R.layout.fragment_browse, container, false);
+        int viewId = mIsSearchFragment ? R.layout.fragment_search : R.layout.fragment_browse;
+        View view = inflater.inflate(viewId, container, false);
         mProgressBar = view.findViewById(R.id.loading_spinner);
         mProgressBarDelay = view.getContext().getResources()
                 .getInteger(R.integer.progress_indicator_delay);
@@ -219,15 +248,23 @@ public class BrowseFragment extends Fragment {
                 mBrowseAdapter.setRootBrowsableViewType(hint));
         mMediaBrowserViewModel.rootPlayableHint().observe(this, hint ->
                 mBrowseAdapter.setRootPlayableViewType(hint));
-        mMediaBrowserViewModel.getBrowsedMediaItems().observe(getViewLifecycleOwner(), futureData ->
+        LiveData<FutureData<List<MediaItemMetadata>>> mediaItems = ifThenElse(mShowSearchResults,
+                mMediaBrowserViewModel.getSearchedMediaItems(),
+                mMediaBrowserViewModel.getBrowsedMediaItems());
+
+        mediaItems.observe(getViewLifecycleOwner(), futureData ->
         {
+            // Prevent showing loading spinner or any error messages if search is uninitialized
+            if (mIsSearchFragment && TextUtils.isEmpty(mSearchQuery)) {
+                return;
+            }
             boolean isLoading = futureData.isLoading();
-            List<MediaItemMetadata> items = futureData.getData();
             if (isLoading) {
                 startLoadingIndicator();
                 return;
             }
             stopLoadingIndicator();
+            List<MediaItemMetadata> items = futureData.getData();
             mBrowseAdapter.submitItems(getCurrentMediaItem(), items);
             if (items == null) {
                 mErrorMessage.setText(R.string.unknown_error);
@@ -282,8 +319,10 @@ public class BrowseFragment extends Fragment {
     private void navigateInto(MediaItemMetadata item) {
         hideKeyboard();
         mBrowseStack.push(item);
+        mShowSearchResults.setValue(false);
         mMediaBrowserViewModel.setCurrentBrowseId(item.getId());
         getParent().onBackStackChanged();
+        adjustBrowseTopPadding();
     }
 
     /**
@@ -302,6 +341,15 @@ public class BrowseFragment extends Fragment {
     private String getCurrentMediaItemId() {
         MediaItemMetadata currentItem = getCurrentMediaItem();
         return currentItem != null ? currentItem.getId() : null;
+    }
+
+    private void adjustBrowseTopPadding() {
+        int topPadding = isAtTopStack()
+                ? getResources().getDimensionPixelOffset(R.dimen.browse_fragment_top_padding)
+                : getResources().getDimensionPixelOffset(
+                        R.dimen.browse_fragment_top_padding_stacked);
+        mBrowseList.setPadding(mBrowseList.getPaddingLeft(), topPadding,
+                mBrowseList.getPaddingRight(), mBrowseList.getPaddingBottom());
     }
 
     private void hideKeyboard() {

@@ -16,11 +16,9 @@
 
 package com.android.car.media;
 
-import static com.android.car.arch.common.LiveDataFunctions.dataOf;
-import static com.android.car.arch.common.LiveDataFunctions.freezable;
-
 import android.annotation.Nullable;
 import android.content.Context;
+import android.content.res.ColorStateList;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.LayoutInflater;
@@ -33,17 +31,16 @@ import android.widget.TextView;
 import androidx.annotation.NonNull;
 import androidx.constraintlayout.widget.ConstraintLayout;
 import androidx.fragment.app.Fragment;
-import androidx.lifecycle.MutableLiveData;
+import androidx.recyclerview.widget.DefaultItemAnimator;
 import androidx.recyclerview.widget.LinearLayoutManager;
 import androidx.recyclerview.widget.RecyclerView;
 
-import com.android.car.apps.common.util.ViewHelper;
+import com.android.car.apps.common.util.ViewUtils;
 import com.android.car.media.common.MediaAppSelectorWidget;
 import com.android.car.media.common.MediaItemMetadata;
 import com.android.car.media.common.MetadataController;
 import com.android.car.media.common.PlaybackControlsActionBar;
 import com.android.car.media.common.playback.PlaybackViewModel;
-import com.android.car.media.widgets.ViewUtils;
 
 import java.util.ArrayList;
 import java.util.Collections;
@@ -58,7 +55,7 @@ import java.util.Objects;
 public class PlaybackFragment extends Fragment {
     private static final String TAG = "PlaybackFragment";
 
-    private View mExpandedControlBarScrim;
+    private View mPlaybackScrim;
     private PlaybackControlsActionBar mPlaybackControls;
     private QueueItemsAdapter mQueueAdapter;
     private RecyclerView mQueue;
@@ -67,6 +64,8 @@ public class PlaybackFragment extends Fragment {
     private View mQueueButton;
     private ViewGroup mNavIconContainer;
 
+    private DefaultItemAnimator mItemAnimator;
+
     private MetadataController mMetadataController;
 
     private PlaybackFragmentListener mListener;
@@ -74,12 +73,11 @@ public class PlaybackFragment extends Fragment {
     private PlaybackViewModel.PlaybackController mController;
     private Long mActiveQueueItemId;
 
-    private MutableLiveData<Boolean> mUpdatesPaused = dataOf(false);
-
     private boolean mHasQueue;
     private boolean mQueueIsVisible;
 
     private int mFadeDuration;
+    private float mPlaybackQueueBackgroundAlpha;
 
     /**
      * PlaybackFragment listener
@@ -98,32 +96,82 @@ public class PlaybackFragment extends Fragment {
 
         private final View mView;
         private final TextView mTitle;
-        private final View mActiveIcon;
+        private final TextView mCurrentTime;
+        private final TextView mMaxTime;
+        private final TextView mTimeSeparator;
 
         QueueViewHolder(View itemView) {
             super(itemView);
             mView = itemView;
             mTitle = itemView.findViewById(R.id.title);
-            mActiveIcon = itemView.findViewById(R.id.now_playing);
+            mCurrentTime = itemView.findViewById(R.id.current_time);
+            mMaxTime = itemView.findViewById(R.id.max_time);
+            mTimeSeparator = itemView.findViewById(R.id.separator);
         }
 
-        void bind(MediaItemMetadata item) {
+        boolean bind(MediaItemMetadata item) {
             mView.setOnClickListener(v -> onQueueItemClicked(item));
 
             mTitle.setText(item.getTitle());
-            boolean active = mActiveQueueItemId != null && mActiveQueueItemId == item.getQueueId();
-            ViewHelper.setVisible(mActiveIcon, active);
+            boolean active = mActiveQueueItemId != null && Objects.equals(mActiveQueueItemId,
+                    item.getQueueId());
+            boolean shouldShowTime = active && mQueueAdapter.getTimeVisible();
+            ViewUtils.setVisible(mCurrentTime, shouldShowTime);
+            ViewUtils.setVisible(mMaxTime, shouldShowTime);
+            ViewUtils.setVisible(mTimeSeparator, shouldShowTime);
+            if (active) {
+                mCurrentTime.setText(mQueueAdapter.getCurrentTime());
+                mMaxTime.setText(mQueueAdapter.getMaxTime());
+            }
+            return active;
         }
     }
 
 
     private class QueueItemsAdapter extends RecyclerView.Adapter<QueueViewHolder> {
 
-        private final List<MediaItemMetadata> mQueueItems;
+        private List<MediaItemMetadata> mQueueItems;
+        private String mCurrentTimeText;
+        private String mMaxTimeText;
+        private Integer mActiveItemPos;
+        private boolean mTimeVisible;
 
-        QueueItemsAdapter(@Nullable List<MediaItemMetadata> items) {
+        void setItems(@Nullable List<MediaItemMetadata> items) {
             mQueueItems = new ArrayList<>(items != null ? items : Collections.emptyList());
-            setHasStableIds(true);
+            notifyDataSetChanged();
+        }
+
+        void setCurrentTime(String currentTime) {
+            mCurrentTimeText = currentTime;
+            if (mActiveItemPos != null) {
+                notifyItemChanged(mActiveItemPos.intValue());
+            }
+        }
+
+        void setMaxTime(String maxTime) {
+            mMaxTimeText = maxTime;
+            if (mActiveItemPos != null) {
+                notifyItemChanged(mActiveItemPos.intValue());
+            }
+        }
+
+        void setTimeVisible(boolean visible) {
+            mTimeVisible = visible;
+            if (mActiveItemPos != null) {
+                notifyItemChanged(mActiveItemPos.intValue());
+            }
+        }
+
+        String getCurrentTime() {
+            return mCurrentTimeText;
+        }
+
+        String getMaxTime() {
+            return mMaxTimeText;
+        }
+
+        boolean getTimeVisible() {
+            return mTimeVisible;
         }
 
         @Override
@@ -136,7 +184,10 @@ public class PlaybackFragment extends Fragment {
         public void onBindViewHolder(QueueViewHolder holder, int position) {
             int size = mQueueItems.size();
             if (0 <= position && position < size) {
-                holder.bind(mQueueItems.get(position));
+                boolean active = holder.bind(mQueueItems.get(position));
+                if (active) {
+                    mActiveItemPos = position;
+                }
             } else {
                 Log.e(TAG, "onBindViewHolder invalid position " + position + " of " + size);
             }
@@ -170,10 +221,28 @@ public class PlaybackFragment extends Fragment {
         mQueueButton.setOnClickListener(button -> onQueueClicked());
         mNavIconContainer = view.findViewById(R.id.nav_icon_container);
         mNavIconContainer.setOnClickListener(nav -> onCollapse());
-        mExpandedControlBarScrim = view.findViewById(R.id.playback_controls_expanded_scrim);
-        mExpandedControlBarScrim.setAlpha(0f);
-        mExpandedControlBarScrim.setOnClickListener(scrim -> mPlaybackControls.close());
-        mExpandedControlBarScrim.setClickable(false);
+        mPlaybackScrim = view.findViewById(R.id.playback_scrim);
+        mPlaybackScrim.setAlpha(0f);
+        mPlaybackScrim.setOnClickListener(scrim -> mPlaybackControls.close());
+        mPlaybackScrim.setClickable(false);
+
+        boolean useMediaSourceColor =
+                getContext().getResources().getBoolean(
+                        R.bool.use_media_source_color_for_progress_bar);
+        int defaultColor = getContext().getResources().getColor(
+                R.color.progress_bar_highlight, null);
+        if (useMediaSourceColor) {
+            getPlaybackViewModel().getMediaSourceColors().observe(getViewLifecycleOwner(),
+                    sourceColors -> {
+                        int color = sourceColors != null ? sourceColors.getAccentColor(defaultColor)
+                                : defaultColor;
+                        mSeekBar.setThumbTintList(ColorStateList.valueOf(color));
+                        mSeekBar.setProgressTintList(ColorStateList.valueOf(color));
+                    });
+        } else {
+            mSeekBar.setThumbTintList(ColorStateList.valueOf(defaultColor));
+            mSeekBar.setProgressTintList(ColorStateList.valueOf(defaultColor));
+        }
 
         MediaAppSelectorWidget appIcon = view.findViewById(R.id.app_icon_container);
         appIcon.setFragmentActivity(getActivity());
@@ -181,8 +250,8 @@ public class PlaybackFragment extends Fragment {
         getPlaybackViewModel().getPlaybackController().observe(getViewLifecycleOwner(),
                 controller -> mController = controller);
         initPlaybackControls(view.findViewById(R.id.playback_controls));
-        initQueue();
         initMetadataController(view);
+        initQueue();
         return view;
     }
 
@@ -204,8 +273,8 @@ public class PlaybackFragment extends Fragment {
             // ControlBar's slide animation, causing the ControlBar to jitter at the end.
             // This should eventually be replaced by a proper animation model
             // (as well as ControlBar)
-            mExpandedControlBarScrim.setClickable(expanding);
-            mExpandedControlBarScrim.animate()
+            mPlaybackScrim.setClickable(expanding);
+            mPlaybackScrim.animate()
                     .alpha(expanding ? 1.0f : 0f)
                     .setDuration(getContext().getResources().getInteger(
                             expanding ? R.integer.control_bar_expand_anim_duration
@@ -216,10 +285,12 @@ public class PlaybackFragment extends Fragment {
     private void initQueue() {
         mFadeDuration = getResources().getInteger(
                 R.integer.fragment_playback_queue_fade_duration_ms);
+        mPlaybackQueueBackgroundAlpha = getResources().getFloat(
+                R.dimen.playback_queue_background_alpha);
 
         mQueue.setVerticalFadingEdgeEnabled(
                 getResources().getBoolean(R.bool.queue_fading_edge_length_enabled));
-        mQueueAdapter = new QueueItemsAdapter(null);
+        mQueueAdapter = new QueueItemsAdapter();
 
         getPlaybackViewModel().getPlaybackStateWrapper().observe(getViewLifecycleOwner(),
                 state -> {
@@ -232,8 +303,12 @@ public class PlaybackFragment extends Fragment {
         mQueue.setAdapter(mQueueAdapter);
         mQueue.setLayoutManager(new LinearLayoutManager(getContext()));
 
-        freezable(mUpdatesPaused, getPlaybackViewModel().getQueue()).observe(this,
-                this::setQueue);
+        // Disable item changed animation.
+        mItemAnimator = new DefaultItemAnimator();
+        mItemAnimator.setSupportsChangeAnimations(false);
+        mQueue.setItemAnimator(mItemAnimator);
+
+        getPlaybackViewModel().getQueue().observe(this, this::setQueue);
 
         getPlaybackViewModel().hasQueue().observe(getViewLifecycleOwner(), hasQueue -> {
             boolean enableQueue = (hasQueue != null) && hasQueue;
@@ -242,31 +317,39 @@ public class PlaybackFragment extends Fragment {
                 toggleQueueVisibility();
             }
         });
+        getPlaybackViewModel().getProgress().observe(getViewLifecycleOwner(),
+                playbackProgress ->
+                {
+                    mQueueAdapter.setCurrentTime(playbackProgress.getCurrentTimeText().toString());
+                    mQueueAdapter.setMaxTime(playbackProgress.getMaxTimeText().toString());
+                    mQueueAdapter.setTimeVisible(playbackProgress.hasTime());
+                });
     }
 
     private void setQueue(List<MediaItemMetadata> queueItems) {
-        mQueueAdapter = new QueueItemsAdapter(queueItems);
-        mQueue.swapAdapter(mQueueAdapter, false);
+        mQueueAdapter.setItems(queueItems);
         mQueueAdapter.refresh();
     }
 
     private void initMetadataController(View view) {
         ImageView albumArt = view.findViewById(R.id.album_art);
         TextView title = view.findViewById(R.id.title);
-        TextView albumTitle = view.findViewById(R.id.album_title);
         TextView artist = view.findViewById(R.id.artist);
-        SeekBar seekbar = view.findViewById(R.id.seek_bar);
-        View timeGroup =  view.findViewById(R.id.progress_text_container);
+        TextView albumTitle = view.findViewById(R.id.album_title);
+        TextView outerSeparator = view.findViewById(R.id.outer_separator);
         TextView curTime = view.findViewById(R.id.current_time);
+        TextView innerSeparator = view.findViewById(R.id.inner_separator);
         TextView maxTime = view.findViewById(R.id.max_time);
+        SeekBar seekbar = view.findViewById(R.id.seek_bar);
+
         mMetadataController = new MetadataController(getViewLifecycleOwner(),
-                getPlaybackViewModel(), mUpdatesPaused, title, albumTitle, artist, timeGroup,
-                curTime, maxTime, seekbar, albumArt,
+                getPlaybackViewModel(), title, artist, albumTitle, outerSeparator,
+                curTime, innerSeparator, maxTime, seekbar, albumArt,
                 getResources().getDimensionPixelSize(R.dimen.playback_album_art_size));
     }
 
     /**
-     * Hides or shows the playback queue
+     * Hides or shows the playback queue.
      */
     public void toggleQueueVisibility() {
         mQueueIsVisible = !mQueueIsVisible;
@@ -280,6 +363,15 @@ public class PlaybackFragment extends Fragment {
             ViewUtils.showViewAnimated(mMetadataContainer, mFadeDuration);
             ViewUtils.showViewAnimated(mSeekBar, mFadeDuration);
         }
+        mPlaybackScrim.animate().alpha(
+                mQueueIsVisible ? mPlaybackQueueBackgroundAlpha : 0.0f).setDuration(mFadeDuration);
+    }
+
+    /**
+     * Whether the playback queue is visible.
+     */
+    public boolean isQueueVisible() {
+        return mQueueIsVisible;
     }
 
     /** Sets whether the source has a queue. */
