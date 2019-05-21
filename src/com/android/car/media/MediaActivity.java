@@ -45,9 +45,9 @@ import androidx.lifecycle.LiveData;
 import androidx.lifecycle.MutableLiveData;
 import androidx.lifecycle.ViewModelProviders;
 
-import com.android.car.apps.common.ImageUtils;
+import com.android.car.apps.common.BackgroundImageView;
+import com.android.car.apps.common.util.ViewUtils;
 import com.android.car.media.common.AppSelectionFragment;
-import com.android.car.media.common.CrossfadeImageView;
 import com.android.car.media.common.MediaAppSelectorWidget;
 import com.android.car.media.common.MediaConstants;
 import com.android.car.media.common.MediaItemMetadata;
@@ -58,7 +58,6 @@ import com.android.car.media.common.playback.PlaybackViewModel;
 import com.android.car.media.common.source.MediaSource;
 import com.android.car.media.common.source.MediaSourceViewModel;
 import com.android.car.media.widgets.AppBarView;
-import com.android.car.media.widgets.ViewUtils;
 
 import java.util.List;
 import java.util.stream.Collectors;
@@ -73,19 +72,18 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
 
     /** Configuration (controlled from resources) */
     private int mFadeDuration;
-    private float mBackgroundBlurRadius;
-    private float mBackgroundBlurScale;
 
     /** Models */
     private PlaybackViewModel.PlaybackController mPlaybackController;
 
     /** Layout views */
     private AppBarView mAppBarView;
-    private CrossfadeImageView mAlbumBackground;
+    private BackgroundImageView mAlbumBackground;
     private PlaybackFragment mPlaybackFragment;
     private BrowseFragment mSearchFragment;
+    private BrowseFragment mBrowseFragment;
     private AppSelectionFragment mAppSelectionFragment;
-    private ViewGroup mBrowseControlsContainer;
+    private ViewGroup mMiniPlaybackControls;
     private EmptyFragment mEmptyFragment;
     private ViewGroup mBrowseContainer;
     private ViewGroup mPlaybackContainer;
@@ -95,6 +93,8 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
 
     /** Current state */
     private Intent mCurrentSourcePreferences;
+    private boolean mCanShowMiniPlaybackControls;
+    private Integer mCurrentPlaybackState;
 
     private AppBarView.AppBarListener mAppBarListener = new AppBarView.AppBarListener() {
         @Override
@@ -105,9 +105,8 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
 
         @Override
         public void onBack() {
-            Fragment currentFragment = getCurrentFragment();
-            if (currentFragment instanceof BrowseFragment) {
-                BrowseFragment fragment = (BrowseFragment) currentFragment;
+            BrowseFragment fragment = getCurrentBrowseFragment();
+            if (fragment != null) {
                 fragment.navigateBack();
             }
         }
@@ -179,9 +178,10 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
 
         MediaSourceViewModel mediaSourceViewModel = getMediaSourceViewModel();
         PlaybackViewModel playbackViewModel = getPlaybackViewModel();
-        ViewModel localViewModel = ViewModelProviders.of(this).get(ViewModel.class);
+        ViewModel localViewModel = getInnerViewModel();
         if (savedInstanceState == null) {
             localViewModel.init(playbackViewModel);
+            localViewModel.setMode(Mode.BROWSING);
         }
 
         mAppBarView = findViewById(R.id.app_bar);
@@ -207,22 +207,20 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
 
         mPlaybackFragment = new PlaybackFragment();
         mPlaybackFragment.setListener(mPlaybackFragmentListener);
-        mSearchFragment = BrowseFragment.newSearchInstance(null);
+        mSearchFragment = BrowseFragment.newSearchInstance();
         mAppSelectionFragment = new AppSelectionFragment();
         int fadeDuration = getResources().getInteger(R.integer.app_selector_fade_duration);
         mAppSelectionFragment.setEnterTransition(new Fade().setDuration(fadeDuration));
         mAppSelectionFragment.setExitTransition(new Fade().setDuration(fadeDuration));
-        mAlbumBackground = findViewById(R.id.media_background);
+        mAlbumBackground = findViewById(R.id.playback_background);
 
         MinimizedPlaybackControlBar browsePlaybackControls =
                 findViewById(R.id.minimized_playback_controls);
         browsePlaybackControls.setModel(playbackViewModel, this);
 
-        mBrowseControlsContainer = findViewById(R.id.minimized_playback_controls);
-        mBrowseControlsContainer.setOnClickListener(
+        mMiniPlaybackControls = findViewById(R.id.minimized_playback_controls);
+        mMiniPlaybackControls.setOnClickListener(
                 view -> getInnerViewModel().setMode(Mode.PLAYBACK));
-        mBackgroundBlurRadius = getResources().getFloat(R.dimen.playback_background_blur_radius);
-        mBackgroundBlurScale = getResources().getFloat(R.dimen.playback_background_blur_scale);
 
         mFadeDuration = getResources().getInteger(
                 R.integer.new_album_art_fade_in_duration);
@@ -243,13 +241,9 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
                     mPlaybackController = playbackController;
                 });
 
-        final float backgroundScale =
-                getResources().getFloat(R.dimen.playback_background_image_scale);
         mAlbumBackground.addOnLayoutChangeListener(
                 (view, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom) -> {
-                    int backgroundImageSize = Math.round(
-                            Math.max(mAlbumBackground.getHeight(), mAlbumBackground.getWidth())
-                                    * backgroundScale);
+                    int backgroundImageSize = mAlbumBackground.getDesiredBackgroundSize();
                     localViewModel.setAlbumArtSize(backgroundImageSize, backgroundImageSize);
                 });
         localViewModel.getAlbumArt().observe(this, this::setBackgroundImage);
@@ -261,15 +255,25 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
     }
 
     private void handlePlaybackState(PlaybackViewModel.PlaybackStateWrapper state) {
+        // TODO(arnaudberry) rethink interactions between customized layouts and dynamic visibility.
+        mCanShowMiniPlaybackControls = (state != null) && state.shouldDisplay();
+
+        // TODO(b/131252925) clean this up after Google IO.
+        Pair<Mode, Boolean> modeState = getInnerViewModel().getModeAndErrorState().getValue();
+        if (modeState == null || modeState.first != Mode.PLAYBACK) {
+            ViewUtils.setVisible(mMiniPlaybackControls, mCanShowMiniPlaybackControls);
+        }
         if (state == null) {
             return;
         }
-
-        if (Log.isLoggable(TAG, Log.INFO)) {
-            Log.i(TAG, "handlePlaybackState(); state change: " + state.getState());
+        if (mCurrentPlaybackState == null || mCurrentPlaybackState != state.getState()) {
+            mCurrentPlaybackState = state.getState();
+            if (Log.isLoggable(TAG, Log.VERBOSE)) {
+                Log.v(TAG, "handlePlaybackState(); state change: " + mCurrentPlaybackState);
+            }
         }
 
-        if (state.getState() == PlaybackStateCompat.STATE_ERROR) {
+        if (mCurrentPlaybackState == PlaybackStateCompat.STATE_ERROR) {
             String message;
             if (state.getErrorMessage() == null) {
                 message = getString(R.string.default_error_message);
@@ -324,7 +328,9 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
             mAppBarView.setMediaAppName(mediaSource.getName());
             mAppBarView.setTitle(null);
             updateTabs(null);
+            mSearchFragment.resetSearchState();
             getInnerViewModel().setMode(Mode.BROWSING);
+            getInnerViewModel().setErrorState(false);
             String packageName = mediaSource.getPackageName();
             updateSourcePreferences(packageName);
 
@@ -377,7 +383,8 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
     }
 
     private void showTopItem(@Nullable MediaItemMetadata topItem) {
-        setCurrentFragment(BrowseFragment.newInstance(topItem));
+        mBrowseFragment = BrowseFragment.newInstance(topItem);
+        setCurrentFragment(mBrowseFragment);
         mAppBarView.setActiveItem(topItem);
     }
 
@@ -394,8 +401,10 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
     }
 
     @Nullable
-    private Fragment getCurrentFragment() {
-        return getSupportFragmentManager().findFragmentById(R.id.fragment_container);
+    private BrowseFragment getCurrentBrowseFragment() {
+        return getInnerViewModel().mMode.getValue() == Mode.SEARCHING
+                ? mSearchFragment
+                : mBrowseFragment;
     }
 
     private void handleModeAndErrorState(Mode mode, Boolean isErrorMode) {
@@ -429,7 +438,7 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
                 ViewUtils.showViewAnimated(mBrowseContainer, mFadeDuration);
                 ViewUtils.hideViewAnimated(mSearchContainer, mFadeDuration);
                 ViewUtils.showViewAnimated(mAppBarView, mFadeDuration);
-                updateBrowsingState();
+                updateAppBar(mode);
                 break;
             case SEARCHING:
                 ViewUtils.hideViewAnimated(mErrorContainer, mFadeDuration);
@@ -437,47 +446,41 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
                 ViewUtils.hideViewAnimated(mBrowseContainer, mFadeDuration);
                 ViewUtils.showViewAnimated(mSearchContainer, mFadeDuration);
                 ViewUtils.showViewAnimated(mAppBarView, mFadeDuration);
-                mAppBarView.setState(AppBarView.State.SEARCHING);
+                updateAppBar(mode);
                 break;
         }
     }
 
-    private void updateBrowsingState() {
-        Fragment currentFragment = getCurrentFragment();
-        if (currentFragment instanceof BrowseFragment) {
-            BrowseFragment fragment = (BrowseFragment) currentFragment;
-            if (!fragment.isAtTopStack()) {
-                mAppBarView.setTitle(fragment.getCurrentMediaItem().getTitle());
-                mAppBarView.setState(AppBarView.State.STACKED);
-                return;
-            }
-        }
-        mAppBarView.setTitle(null);
-        mAppBarView.setState(AppBarView.State.BROWSING);
+    private void updateAppBar(Mode mode) {
+        BrowseFragment fragment = getCurrentBrowseFragment();
+        boolean isStacked = fragment != null && !fragment.isAtTopStack();
+        AppBarView.State unstackedState = mode == Mode.SEARCHING
+                ? AppBarView.State.SEARCHING
+                : AppBarView.State.BROWSING;
+        mAppBarView.setTitle(isStacked ? fragment.getCurrentMediaItem().getTitle() : null);
+        mAppBarView.setState(isStacked ? AppBarView.State.STACKED : unstackedState);
     }
 
     private void updateMetadata(Mode mode) {
         if (mode == Mode.PLAYBACK) {
-            ViewUtils.hideViewAnimated(mBrowseControlsContainer, mFadeDuration);
+            ViewUtils.hideViewAnimated(mMiniPlaybackControls, mFadeDuration);
             ViewUtils.showViewAnimated(mAlbumBackground, mFadeDuration);
         } else {
             mPlaybackFragment.closeOverflowMenu();
-            ViewUtils.showViewAnimated(mBrowseControlsContainer, mFadeDuration);
+            if (mCanShowMiniPlaybackControls) {
+                ViewUtils.showViewAnimated(mMiniPlaybackControls, mFadeDuration);
+            }
             ViewUtils.hideViewAnimated(mAlbumBackground, mFadeDuration);
         }
     }
 
     private void setBackgroundImage(Bitmap bitmap) {
-        if (bitmap != null) {
-            bitmap = ImageUtils.blur(this, bitmap, mBackgroundBlurScale,
-                    mBackgroundBlurRadius);
-        }
-        mAlbumBackground.setImageBitmap(bitmap, bitmap != null);
+        mAlbumBackground.setBackgroundImage(bitmap, bitmap != null);
     }
 
     @Override
     public void onBackStackChanged() {
-        updateBrowsingState();
+        updateAppBar(getInnerViewModel().mMode.getValue());
     }
 
     @Override
@@ -519,6 +522,7 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
 
         private MutableLiveData<Boolean> mIsErrorState = new MutableLiveData<>();
         private MutableLiveData<Mode> mMode = new MutableLiveData<>();
+        private LiveData<Pair<Mode, Boolean>> mModeAndErrorState = pair(mMode, mIsErrorState);
 
         public ViewModel(@NonNull Application application) {
             super(application);
@@ -539,6 +543,8 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
                             playbackViewModel.getMetadata());
                 }
             });
+
+            mIsErrorState.setValue(false);
         }
 
         void setAlbumArtSize(int width, int height) {
@@ -554,7 +560,7 @@ public class MediaActivity extends FragmentActivity implements BrowseFragment.Ca
         }
 
         LiveData<Pair<Mode, Boolean>> getModeAndErrorState() {
-            return pair(mMode, mIsErrorState);
+            return mModeAndErrorState;
         }
 
         void setErrorState(boolean state) {
