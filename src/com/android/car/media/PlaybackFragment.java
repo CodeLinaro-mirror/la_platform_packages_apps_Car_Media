@@ -88,9 +88,6 @@ public class PlaybackFragment extends Fragment {
          * Invoked when the user clicks on the collapse button
          */
         void onCollapse();
-
-        /** Invoked when the user clicks on the queue button. */
-        void onQueueClicked();
     }
 
     public class QueueViewHolder extends RecyclerView.ViewHolder {
@@ -219,7 +216,7 @@ public class PlaybackFragment extends Fragment {
         mMetadataContainer = view.findViewById(R.id.metadata_container);
         mSeekBar = view.findViewById(R.id.seek_bar);
         mQueueButton = view.findViewById(R.id.queue_button);
-        mQueueButton.setOnClickListener(button -> onQueueClicked());
+        mQueueButton.setOnClickListener(button -> toggleQueueVisibility());
         mNavIconContainer = view.findViewById(R.id.nav_icon_container);
         mNavIconContainer.setOnClickListener(nav -> onCollapse());
         mBackgroundScrim = view.findViewById(R.id.background_scrim);
@@ -272,17 +269,13 @@ public class PlaybackFragment extends Fragment {
         mPlaybackControls = playbackControls;
         mPlaybackControls.setModel(getPlaybackViewModel(), getViewLifecycleOwner());
         mPlaybackControls.registerExpandCollapseCallback((expanding) -> {
-            // We use clickable instead of visibility VISIBLE/GONE because it breaks the
-            // ControlBar's slide animation, causing the ControlBar to jitter at the end.
-            // This should eventually be replaced by a proper animation model
-            // (as well as ControlBar)
             mControlBarScrim.setClickable(expanding);
             if (expanding) {
-                ViewUtils.showViewAnimated(mControlBarScrim,
-                        R.integer.control_bar_expand_anim_duration);
+                ViewUtils.showViewAnimated(mControlBarScrim, getContext().getResources().getInteger(
+                        R.integer.control_bar_expand_anim_duration));
             } else {
-                ViewUtils.hideViewAnimated(mControlBarScrim,
-                        R.integer.control_bar_collapse_anim_duration);
+                ViewUtils.hideViewAnimated(mControlBarScrim, getContext().getResources().getInteger(
+                        R.integer.control_bar_collapse_anim_duration));
             }
         });
     }
@@ -356,9 +349,10 @@ public class PlaybackFragment extends Fragment {
     /**
      * Hides or shows the playback queue.
      */
-    public void toggleQueueVisibility() {
+    private void toggleQueueVisibility() {
         mQueueIsVisible = !mQueueIsVisible;
         mQueueButton.setActivated(mQueueIsVisible);
+        mQueueButton.setSelected(mQueueIsVisible);
         if (mQueueIsVisible) {
             ViewUtils.hideViewAnimated(mMetadataContainer, mFadeDuration);
             ViewUtils.hideViewAnimated(mSeekBar, mFadeDuration);
@@ -370,13 +364,6 @@ public class PlaybackFragment extends Fragment {
             ViewUtils.showViewAnimated(mSeekBar, mFadeDuration);
             ViewUtils.hideViewAnimated(mBackgroundScrim, mFadeDuration);
         }
-    }
-
-    /**
-     * Whether the playback queue is visible.
-     */
-    public boolean isQueueVisible() {
-        return mQueueIsVisible;
     }
 
     /** Sets whether the source has a queue. */
@@ -393,6 +380,7 @@ public class PlaybackFragment extends Fragment {
         if (mController != null) {
             mController.skipToQueueItem(item.getQueueId());
         }
+        toggleQueueVisibility();
     }
 
     /**
@@ -418,12 +406,5 @@ public class PlaybackFragment extends Fragment {
         if (mListener != null) {
             mListener.onCollapse();
         }
-    }
-
-    private void onQueueClicked() {
-        if (mListener != null) {
-            mListener.onQueueClicked();
-        }
-        mQueueButton.setSelected(!mQueueButton.isSelected());
     }
 }
