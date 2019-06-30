@@ -76,6 +76,8 @@ public class PlaybackFragment extends Fragment {
 
     private boolean mHasQueue;
     private boolean mQueueIsVisible;
+    private boolean mShowTimeForActiveQueueItem;
+    private boolean mShowIconForActiveQueueItem;
 
     private int mFadeDuration;
     private float mPlaybackQueueBackgroundAlpha;
@@ -88,9 +90,6 @@ public class PlaybackFragment extends Fragment {
          * Invoked when the user clicks on the collapse button
          */
         void onCollapse();
-
-        /** Invoked when the user clicks on the queue button. */
-        void onQueueClicked();
     }
 
     public class QueueViewHolder extends RecyclerView.ViewHolder {
@@ -100,6 +99,7 @@ public class PlaybackFragment extends Fragment {
         private final TextView mCurrentTime;
         private final TextView mMaxTime;
         private final TextView mTimeSeparator;
+        private final ImageView mActiveIcon;
 
         QueueViewHolder(View itemView) {
             super(itemView);
@@ -108,6 +108,7 @@ public class PlaybackFragment extends Fragment {
             mCurrentTime = itemView.findViewById(R.id.current_time);
             mMaxTime = itemView.findViewById(R.id.max_time);
             mTimeSeparator = itemView.findViewById(R.id.separator);
+            mActiveIcon = itemView.findViewById(R.id.now_playing_icon);
         }
 
         boolean bind(MediaItemMetadata item) {
@@ -116,10 +117,13 @@ public class PlaybackFragment extends Fragment {
             mTitle.setText(item.getTitle());
             boolean active = mActiveQueueItemId != null && Objects.equals(mActiveQueueItemId,
                     item.getQueueId());
-            boolean shouldShowTime = active && mQueueAdapter.getTimeVisible();
+            boolean shouldShowTime =
+                    mShowTimeForActiveQueueItem && active && mQueueAdapter.getTimeVisible();
+            boolean shouldShowIcon = mShowIconForActiveQueueItem && active;
             ViewUtils.setVisible(mCurrentTime, shouldShowTime);
             ViewUtils.setVisible(mMaxTime, shouldShowTime);
             ViewUtils.setVisible(mTimeSeparator, shouldShowTime);
+            ViewUtils.setVisible(mActiveIcon, shouldShowIcon);
             if (active) {
                 mCurrentTime.setText(mQueueAdapter.getCurrentTime());
                 mMaxTime.setText(mQueueAdapter.getMaxTime());
@@ -219,7 +223,7 @@ public class PlaybackFragment extends Fragment {
         mMetadataContainer = view.findViewById(R.id.metadata_container);
         mSeekBar = view.findViewById(R.id.seek_bar);
         mQueueButton = view.findViewById(R.id.queue_button);
-        mQueueButton.setOnClickListener(button -> onQueueClicked());
+        mQueueButton.setOnClickListener(button -> toggleQueueVisibility());
         mNavIconContainer = view.findViewById(R.id.nav_icon_container);
         mNavIconContainer.setOnClickListener(nav -> onCollapse());
         mBackgroundScrim = view.findViewById(R.id.background_scrim);
@@ -228,6 +232,11 @@ public class PlaybackFragment extends Fragment {
         ViewUtils.setVisible(mControlBarScrim, false);
         mControlBarScrim.setOnClickListener(scrim -> mPlaybackControls.close());
         mControlBarScrim.setClickable(false);
+
+        mShowTimeForActiveQueueItem = getContext().getResources().getBoolean(
+                R.bool.show_time_for_now_playing_queue_list_item);
+        mShowIconForActiveQueueItem = getContext().getResources().getBoolean(
+                R.bool.show_icon_for_now_playing_queue_list_item);
 
         boolean useMediaSourceColor =
                 getContext().getResources().getBoolean(
@@ -272,17 +281,13 @@ public class PlaybackFragment extends Fragment {
         mPlaybackControls = playbackControls;
         mPlaybackControls.setModel(getPlaybackViewModel(), getViewLifecycleOwner());
         mPlaybackControls.registerExpandCollapseCallback((expanding) -> {
-            // We use clickable instead of visibility VISIBLE/GONE because it breaks the
-            // ControlBar's slide animation, causing the ControlBar to jitter at the end.
-            // This should eventually be replaced by a proper animation model
-            // (as well as ControlBar)
             mControlBarScrim.setClickable(expanding);
             if (expanding) {
-                ViewUtils.showViewAnimated(mControlBarScrim,
-                        R.integer.control_bar_expand_anim_duration);
+                ViewUtils.showViewAnimated(mControlBarScrim, getContext().getResources().getInteger(
+                        R.integer.control_bar_expand_anim_duration));
             } else {
-                ViewUtils.hideViewAnimated(mControlBarScrim,
-                        R.integer.control_bar_collapse_anim_duration);
+                ViewUtils.hideViewAnimated(mControlBarScrim, getContext().getResources().getInteger(
+                        R.integer.control_bar_collapse_anim_duration));
             }
         });
     }
@@ -356,9 +361,10 @@ public class PlaybackFragment extends Fragment {
     /**
      * Hides or shows the playback queue.
      */
-    public void toggleQueueVisibility() {
+    private void toggleQueueVisibility() {
         mQueueIsVisible = !mQueueIsVisible;
         mQueueButton.setActivated(mQueueIsVisible);
+        mQueueButton.setSelected(mQueueIsVisible);
         if (mQueueIsVisible) {
             ViewUtils.hideViewAnimated(mMetadataContainer, mFadeDuration);
             ViewUtils.hideViewAnimated(mSeekBar, mFadeDuration);
@@ -370,13 +376,6 @@ public class PlaybackFragment extends Fragment {
             ViewUtils.showViewAnimated(mSeekBar, mFadeDuration);
             ViewUtils.hideViewAnimated(mBackgroundScrim, mFadeDuration);
         }
-    }
-
-    /**
-     * Whether the playback queue is visible.
-     */
-    public boolean isQueueVisible() {
-        return mQueueIsVisible;
     }
 
     /** Sets whether the source has a queue. */
@@ -392,6 +391,11 @@ public class PlaybackFragment extends Fragment {
     private void onQueueItemClicked(MediaItemMetadata item) {
         if (mController != null) {
             mController.skipToQueueItem(item.getQueueId());
+        }
+        boolean switchToPlayback = getResources().getBoolean(
+                R.bool.switch_to_playback_view_when_playable_item_is_clicked);
+        if (switchToPlayback) {
+            toggleQueueVisibility();
         }
     }
 
@@ -418,12 +422,5 @@ public class PlaybackFragment extends Fragment {
         if (mListener != null) {
             mListener.onCollapse();
         }
-    }
-
-    private void onQueueClicked() {
-        if (mListener != null) {
-            mListener.onQueueClicked();
-        }
-        mQueueButton.setSelected(!mQueueButton.isSelected());
     }
 }
