@@ -47,8 +47,8 @@
     <dimen name="playback_seekbar_margin_x">@*android:dimen/car_margin</dimen>
     <!-- Image size used to generate the background -->
     <dimen name="playback_background_raw_image_size">300px</dimen>
-    <!-- Scale factor for the background image -->
-    <dimen name="playback_background_image_scale" format="float">1</dimen>
+
+
     <!-- Blurring radius used to blur background images -->
     <item name="playback_background_blur_radius" format="float" type="dimen">25</item>
     <!-- Scale to apply to images before blurring them to create the playback background -->
@@ -87,7 +87,6 @@
     <!-- media_activity.xml -->
     <dimen name="media_activity_controls_container_padding">@*android:dimen/car_padding_4</dimen>
     <dimen name="media_activity_controls_margin_start">@*android:dimen/car_padding_4</dimen>
-    <dimen name="media_activity_margin_x">@*android:dimen/car_margin</dimen>
 
     <!-- BrowseFragment.java -->
     <!-- Spacer used between the app bar and the top of the browse list/grid -->
@@ -107,9 +106,9 @@
 
     <!-- media_browse_list_item.xml -->
     <dimen name="media_browse_list_item_height">116dp</dimen>
-    <dimen name="media_browse_list_item_thumbnail_size">112dp</dimen>
+    <dimen name="media_browse_list_item_thumbnail_size">76dp</dimen>
     <dimen name="media_browse_list_item_text_margin_x">@*android:dimen/car_keyline_4</dimen>
-    <dimen name="media_browse_list_item_icon_margin_bottom">4dp</dimen>
+    <dimen name="media_browse_list_item_icon_margin_start">@*android:dimen/car_keyline_1</dimen>
     <dimen name="media_browse_list_item_arrow_size">@dimen/touch_target_size</dimen>
 
     <!-- media_browse_panel_item.xml -->
@@ -124,9 +123,9 @@
     <dimen name="media_browse_indicator_size">25dp</dimen>
 
     <!-- metadata_normal.xml -->
-    <dimen name="metadata_normal_album_title_margin_top">@*android:dimen/car_padding_2</dimen>
-    <dimen name="metadata_normal_artist_margin_top">@*android:dimen/car_padding_2</dimen>
-    <dimen name="art_metadata_metadata_margin_start">48dp</dimen>
+    <dimen name="metadata_title_subtitle_margin">@*android:dimen/car_padding_4</dimen>
+    <dimen name="metadata_subtitles_margin">@*android:dimen/car_padding_2</dimen>
+    <dimen name="art_metadata_margin">48dp</dimen>
 
     <!-- browse_playback_background.xml -->
     <dimen name="browse_playback_background_radius">@*android:dimen/car_radius_2</dimen>
@@ -152,12 +151,17 @@
     <dimen name="fragment_playback_queue_overlap_bottom">@*android:dimen/car_padding_4</dimen>
     <dimen name="fragment_metadata_margin_x">@*android:dimen/car_margin</dimen>
     <dimen name="playback_title_margin_end">@*android:dimen/car_padding_3</dimen>
-    <dimen name="fragment_playback_queue_margin_x">@*android:dimen/car_margin</dimen>
+
+    <!-- PlaybackFragment.java -->
+    <dimen name="playback_queue_list_padding_top">@*android:dimen/car_padding_4</dimen>
 
     <!-- queue_list_item.xml -->
     <dimen name="queue_list_item_height">116dp</dimen>
     <dimen name="queue_list_item_padding_x">@*android:dimen/car_keyline_1</dimen>
     <dimen name="queue_list_item_title_time_margin">@*android:dimen/car_padding_4</dimen>
+    <dimen name="queue_list_item_thumbnail_container_width">@*android:dimen/car_keyline_4</dimen>
+    <dimen name="queue_list_item_thumbnail_size">76dp</dimen>
+    <dimen name="queue_list_item_spacer_width">@dimen/queue_list_item_padding_x</dimen>
 
     <!-- fragment_browse.xml -->
     <dimen name="browse_fragment_top_padding">@dimen/appbar_first_row_height</dimen>
