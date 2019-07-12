@@ -73,6 +73,7 @@ public class BrowseFragment extends Fragment {
     private int mFadeDuration;
     private int mLoadingIndicatorDelay;
     private boolean mIsSearchFragment;
+    private boolean mPlaybackControlsVisible = false;
     // todo(b/130760002): Create new browse fragments at deeper levels.
     private MutableLiveData<Boolean> mShowSearchResults = new MutableLiveData<>();
     private Handler mHandler = new Handler();
@@ -111,19 +112,22 @@ public class BrowseFragment extends Fragment {
     }
 
     /**
-     * Moves the user one level up in the browse tree, if possible.
+     * Moves the user one level up in the browse tree. Returns whether that was possible.
      */
-    public void navigateBack() {
+    boolean navigateBack() {
+        boolean result = false;
         if (!mBrowseStack.empty()) {
             mBrowseStack.pop();
             mMediaBrowserViewModel.search(mSearchQuery);
             mMediaBrowserViewModel.setCurrentBrowseId(getCurrentMediaItemId());
             getParent().onBackStackChanged();
             adjustBrowseTopPadding();
+            result = true;
         }
         if (mBrowseStack.isEmpty()) {
             mShowSearchResults.setValue(mIsSearchFragment);
         }
+        return result;
     }
 
     @NonNull
@@ -209,6 +213,14 @@ public class BrowseFragment extends Fragment {
                 ViewModelProviders.of(this),
                 MediaSourceViewModel.get(
                         requireActivity().getApplication()).getConnectedMediaBrowser());
+
+        MediaActivity.ViewModel viewModel = ViewModelProviders.of(requireActivity()).get(
+                MediaActivity.ViewModel.class);
+        viewModel.getMiniControlsVisible().observe(this, (visible) -> {
+            mPlaybackControlsVisible = visible;
+            adjustBrowseTopPadding();
+        });
+
     }
 
     @Override
@@ -257,6 +269,7 @@ public class BrowseFragment extends Fragment {
             }
             boolean isLoading = futureData.isLoading();
             if (isLoading) {
+                ViewUtils.hideViewAnimated(mBrowseList, mFadeDuration);
                 startLoadingIndicator();
                 return;
             }
@@ -342,18 +355,25 @@ public class BrowseFragment extends Fragment {
     }
 
     private void adjustBrowseTopPadding() {
+        if(mBrowseList == null) {
+            return;
+        }
+
         int topPadding = isAtTopStack()
                 ? getResources().getDimensionPixelOffset(R.dimen.browse_fragment_top_padding)
                 : getResources().getDimensionPixelOffset(
                         R.dimen.browse_fragment_top_padding_stacked);
+        int bottomPadding = mPlaybackControlsVisible
+                ? getResources().getDimensionPixelOffset(R.dimen.browse_fragment_bottom_padding)
+                : 0;
+
         mBrowseList.setPadding(mBrowseList.getPaddingLeft(), topPadding,
-                mBrowseList.getPaddingRight(), mBrowseList.getPaddingBottom());
+                mBrowseList.getPaddingRight(), bottomPadding);
     }
 
     private void hideKeyboard() {
         InputMethodManager in =
                 (InputMethodManager) getActivity().getSystemService(Context.INPUT_METHOD_SERVICE);
         in.hideSoftInputFromWindow(getView().getWindowToken(), 0);
-
     }
 }
