@@ -387,7 +387,9 @@ public class MediaPlaybackFragment extends Fragment implements MediaPlaybackMode
         mStartTime = System.currentTimeMillis();
         mSeekBar.setProgress((int) mStartProgress);
         if (state.getState() == PlaybackState.STATE_PLAYING) {
-            mHandler.post(mSeekBarRunnable);
+            if (!mHandler.hasCallbacks(mSeekBarRunnable)) {
+                mHandler.post(mSeekBarRunnable);
+            }
         } else {
             mHandler.removeCallbacks(mSeekBarRunnable);
         }
