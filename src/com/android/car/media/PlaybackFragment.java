@@ -379,8 +379,14 @@ public class PlaybackFragment extends Fragment {
 
             if (expanding) {
                 ViewUtils.showViewAnimated(mControlBarScrim, millis);
+                if (mShowLinearProgressBar) {
+                    ViewUtils.hideViewAnimated(mSeekBar, millis);
+                }
             } else {
                 ViewUtils.hideViewAnimated(mControlBarScrim, millis);
+                if (mShowLinearProgressBar) {
+                    ViewUtils.showViewAnimated(mSeekBar, millis);
+                }
             }
 
             if (!mQueueIsVisible) {
