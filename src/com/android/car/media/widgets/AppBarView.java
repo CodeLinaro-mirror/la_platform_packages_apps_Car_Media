@@ -2,15 +2,14 @@ package com.android.car.media.widgets;
 
 import android.annotation.Nullable;
 import android.annotation.NonNull;
+import android.car.drivingstate.CarUxRestrictions;
 import android.content.Context;
 import android.util.AttributeSet;
 import android.util.Log;
-import android.view.View;
 
 import com.android.car.media.R;
 import com.android.car.media.common.MediaItemMetadata;
 import com.android.car.ui.toolbar.MenuItem;
-import com.android.car.ui.toolbar.TabLayout;
 import com.android.car.ui.toolbar.Toolbar;
 
 import java.util.Arrays;
@@ -24,14 +23,19 @@ import java.util.Objects;
  * bar can be seen at {@link Toolbar.State}.
  */
 public class AppBarView extends Toolbar {
+
+    private static final int MEDIA_UX_RESTRICTION_DEFAULT =
+            CarUxRestrictions.UX_RESTRICTIONS_NO_SETUP;
+    private static final int MEDIA_UX_RESTRICTION_NONE = CarUxRestrictions.UX_RESTRICTIONS_BASELINE;
+
     private int mMaxTabs;
 
     @NonNull
     private AppBarListener mListener = DEFAULT_APPBAR_LISTENER;
     private MenuItem mSearch;
     private MenuItem mSettings;
+    private MenuItem mEqualizer;
     private MenuItem mAppSelector;
-    private String mMediaAppTitle;
 
     /**
      * Application bar listener
@@ -51,6 +55,11 @@ public class AppBarView extends Toolbar {
          * Invoked when the user clicks on the settings button.
          */
         void onSettingsSelection();
+
+        /**
+         * Invoked when the user clicks on the equalizer button.
+         */
+        void onEqualizerSelection();
 
         /**
          * Invoked when the user submits a search query.
@@ -82,6 +91,9 @@ public class AppBarView extends Toolbar {
 
         @Override
         public void onSettingsSelection() {}
+
+        @Override
+        public void onEqualizerSelection() {}
 
         @Override
         public void onSearch(String query) {}
@@ -121,12 +133,21 @@ public class AppBarView extends Toolbar {
         registerOnSearchListener(query -> mListener.onSearch(query));
         registerToolbarHeightChangeListener(height -> mListener.onHeightChanged(height));
         mSearch = MenuItem.Builder.createSearch(context, v -> mListener.onSearchSelection());
-        mSettings = MenuItem.Builder.createSettings(context, v -> mListener.onSettingsSelection());
+        mSettings = new MenuItem.Builder(context)
+                .setToSettings()
+                .setUxRestrictions(MEDIA_UX_RESTRICTION_DEFAULT)
+                .setOnClickListener(v -> mListener.onSettingsSelection())
+                .build();
+        mEqualizer = new MenuItem.Builder(context)
+                .setTitle(R.string.menu_item_sound_settings_title)
+                .setIcon(R.drawable.ic_equalizer)
+                .setOnClickListener(v -> mListener.onEqualizerSelection())
+                .build();
         mAppSelector = new MenuItem.Builder(context)
                 .setIcon(R.drawable.ic_app_switch)
                 .setOnClickListener(m -> mListener.onAppSwitch())
                 .build();
-        setMenuItems(Arrays.asList(mSearch, mSettings, mAppSelector));
+        setMenuItems(Arrays.asList(mSearch, mEqualizer, mSettings, mAppSelector));
     }
 
     /**
@@ -158,27 +179,21 @@ public class AppBarView extends Toolbar {
         }
     }
 
-    /**
-     * Updates the title to display when the bar is not showing tabs. If the provided title is null,
-     * will default to displaying the app name.
-     */
-    public void setTitle(CharSequence title) {
-        super.setTitle(title != null ? title : mMediaAppTitle);
-    }
-
-    /**
-     * Sets the name of the currently displayed media app. This is used as the default title for
-     * playback and the root browse menu. If provided title is null, will use default media center
-     * title.
-     */
-    public void setMediaAppTitle(CharSequence appTitle) {
-        mMediaAppTitle = appTitle == null ? getResources().getString(R.string.media_app_title)
-                : appTitle.toString();
-    }
-
     /** Sets whether the source has settings (not all screens show it). */
     public void setHasSettings(boolean hasSettings) {
         mSettings.setVisible(hasSettings);
+    }
+
+    /** Sets whether the source's settings is distraction optimized. */
+    public void setSettingsDistractionOptimized(boolean isDistractionOptimized) {
+        mSettings.setUxRestrictions(isDistractionOptimized
+                ? MEDIA_UX_RESTRICTION_NONE
+                : MEDIA_UX_RESTRICTION_DEFAULT);
+    }
+
+    /** Sets whether the source has equalizer support. */
+    public void setHasEqualizer(boolean hasEqualizer) {
+        mEqualizer.setVisible(hasEqualizer);
     }
 
     /**
