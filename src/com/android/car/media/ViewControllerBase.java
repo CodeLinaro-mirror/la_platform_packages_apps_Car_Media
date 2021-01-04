@@ -34,6 +34,7 @@ import android.view.ViewGroup;
 
 import androidx.annotation.CallSuper;
 import androidx.annotation.LayoutRes;
+import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.FragmentActivity;
 
@@ -42,11 +43,16 @@ import com.android.car.media.common.source.MediaSource;
 import com.android.car.media.common.source.MediaSourceViewModel;
 import com.android.car.media.widgets.AppBarController;
 
+import com.android.car.ui.baselayout.Insets;
+import com.android.car.ui.baselayout.InsetsChangedListener;
+import com.android.car.ui.core.CarUi;
+import com.android.car.ui.toolbar.ToolbarController;
+
 /**
  * Functionality common to content view controllers. It mainly handles the AppBar view,
- * which is common to all them.
+ * which is common to all of them.
  */
-abstract class ViewControllerBase {
+abstract class ViewControllerBase implements InsetsChangedListener {
     private static final String TAG = "ViewControllerBase";
 
     private final boolean mShouldShowSoundSettings;
@@ -69,19 +75,26 @@ abstract class ViewControllerBase {
 
         LayoutInflater inflater = LayoutInflater.from(container.getContext());
         mContent = inflater.inflate(resource, container, false);
+        container.addView(mContent);
 
-        mAppBarController = new AppBarController(mContent);
+        GuidelinesUpdater updater = new GuidelinesUpdater(mContent);
+        updater.addListener(this);
+        ToolbarController toolbar = CarUi.installBaseLayoutAround(mContent, updater, true);
+
+        mAppBarController = new AppBarController(activity, toolbar);
         mAppBarController.setSearchSupported(false);
         mAppBarController.setHasEqualizer(false);
-
-        container.addView(mContent);
 
         mCarPackageManager = carPackageManager;
 
         mMediaSourceVM = MediaSourceViewModel.get(activity.getApplication(),
                 MEDIA_SOURCE_MODE_BROWSE);
 
-        new GuidelinesUpdater(activity, mContent);
+    }
+
+    @Override
+    public void onCarUiInsetsChanged(@NonNull Insets insets) {
+        // Overridden in subclasses
     }
 
     CharSequence getAppBarDefaultTitle(@Nullable MediaSource mediaSource) {
