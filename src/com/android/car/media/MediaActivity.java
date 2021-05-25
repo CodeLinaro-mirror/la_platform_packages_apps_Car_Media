@@ -53,7 +53,6 @@ import androidx.lifecycle.ViewModelProviders;
 import com.android.car.apps.common.util.CarPackageManagerUtils;
 import com.android.car.apps.common.util.VectorMath;
 import com.android.car.apps.common.util.ViewUtils;
-import com.android.car.arch.common.FutureData;
 import com.android.car.media.common.MediaItemMetadata;
 import com.android.car.media.common.MinimizedPlaybackControlBar;
 import com.android.car.media.common.PlaybackErrorsHelper;
@@ -65,7 +64,6 @@ import com.android.car.ui.utils.CarUxRestrictionsUtil;
 
 import java.util.HashMap;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Stack;
 
 /**
@@ -258,7 +256,7 @@ public class MediaActivity extends FragmentActivity implements MediaActivityCont
     private ErrorScreenController getErrorController() {
         if (mErrorController == null) {
             mErrorController = new ErrorScreenController(this, mCarPackageManager, mErrorContainer);
-            MediaSource mediaSource = getInnerViewModel().getMediaSourceValue();
+            MediaSource mediaSource = getInnerViewModel().getBrowsedMediaSource().getValue();
             mErrorController.onMediaSourceChanged(mediaSource);
         }
         return mErrorController;
@@ -319,41 +317,27 @@ public class MediaActivity extends FragmentActivity implements MediaActivityCont
     /**
      * Sets the media source being browsed.
      *
-     * @param futureSource contains the new media source we are going to try to browse, as well as
-     *                     the old one (either could be null).
+     * @param mediaSource the new media source we are going to try to browse
      */
-    private void onMediaSourceChanged(FutureData<MediaSource> futureSource) {
-
-        MediaSource newMediaSource = FutureData.getData(futureSource);
-        MediaSource oldMediaSource = FutureData.getPastData(futureSource);
+    private void onMediaSourceChanged(@Nullable MediaSource mediaSource) {
 
         if (mErrorController != null) {
-            mErrorController.onMediaSourceChanged(newMediaSource);
+            mErrorController.onMediaSourceChanged(mediaSource);
         }
 
         mCurrentPlaybackStateWrapper = null;
         maybeCancelToast();
         maybeCancelDialog();
-        if (newMediaSource != null) {
+        if (mediaSource != null) {
             if (Log.isLoggable(TAG, Log.INFO)) {
-                Log.i(TAG, "Browsing: " + newMediaSource.getDisplayName());
+                Log.i(TAG, "Browsing: " + mediaSource.getDisplayName());
             }
-
-            if (Objects.equals(oldMediaSource, newMediaSource)) {
-                // The UI is being restored (eg: after a config change) => restore the mode.
-                Mode mediaSourceMode = getInnerViewModel().getSavedMode();
-                changeModeInternal(mediaSourceMode, false);
-            } else {
-                // Change the mode regardless of its previous value to update the views.
-                // The saved mode is ignored as the media apps don't always recreate a playback
-                // state that can be displayed (and some send a displayable state after sending a
-                // non displayable one...).
-                changeModeInternal(Mode.BROWSING, false);
-
-                // Always go through the trampoline activity to keep the dispatching logic there.
-                startActivity(new Intent(Car.CAR_INTENT_ACTION_MEDIA_TEMPLATE));
-            }
-        } else {
+            // Change the mode regardless of its previous value so that the views can be updated.
+            // The saved mode is ignored as the media apps don't always recreate a playback state
+            // that can be displayed (and some send a displayable state after sending a non
+            // displayable one...).
+            changeModeInternal(Mode.BROWSING, false);
+            // Always go through the trampoline activity to keep all the dispatching logic there.
             startActivity(new Intent(Car.CAR_INTENT_ACTION_MEDIA_TEMPLATE));
         }
     }
@@ -515,8 +499,7 @@ public class MediaActivity extends FragmentActivity implements MediaActivityCont
 
         private boolean mNeedsInitialization = true;
         private PlaybackViewModel mPlaybackViewModel;
-        private final MutableLiveData<FutureData<MediaSource>> mBrowsedMediaSource =
-                dataOf(FutureData.newLoadingData());
+        private final MutableLiveData<MediaSource> mBrowsedMediaSource = dataOf(null);
         private final Map<MediaSource, MediaServiceState> mStates = new HashMap<>();
         private MutableLiveData<Boolean> mIsMiniControlsVisible = new MutableLiveData<>();
 
@@ -544,13 +527,8 @@ public class MediaActivity extends FragmentActivity implements MediaActivityCont
             return mIsMiniControlsVisible;
         }
 
-        @Nullable
-        MediaSource getMediaSourceValue() {
-            return FutureData.getData(mBrowsedMediaSource.getValue());
-        }
-
         MediaServiceState getSavedState() {
-            MediaSource source = getMediaSourceValue();
+            MediaSource source = mBrowsedMediaSource.getValue();
             MediaServiceState state = mStates.get(source);
             if (state == null) {
                 state = new MediaServiceState();
@@ -582,14 +560,10 @@ public class MediaActivity extends FragmentActivity implements MediaActivityCont
         }
 
         void saveBrowsedMediaSource(MediaSource mediaSource) {
-            MediaSource oldSource = getMediaSourceValue();
-            if (Log.isLoggable(TAG, Log.INFO)) {
-                Log.i(TAG, "MediaSource changed from " + oldSource + " to " + mediaSource);
-            }
-            mBrowsedMediaSource.setValue(FutureData.newLoadedData(oldSource, mediaSource));
+            mBrowsedMediaSource.setValue(mediaSource);
         }
 
-        LiveData<FutureData<MediaSource>> getBrowsedMediaSource() {
+        LiveData<MediaSource> getBrowsedMediaSource() {
             return mBrowsedMediaSource;
         }
 
